@@ -3,6 +3,12 @@ from types import TracebackType
 from typing import Self
 from uuid import UUID
 
+from credits_service.modules.billing.contracts import (
+    ChargeResult,
+    ChargeStatus,
+    RefundResult,
+    RefundStatus,
+)
 from credits_service.modules.billing.domain.errors import DuplicateLedgerEntry
 from credits_service.modules.billing.domain.models import (
     Account,
@@ -10,6 +16,7 @@ from credits_service.modules.billing.domain.models import (
     LedgerEntryDraft,
     OperationKind,
 )
+from credits_service.modules.generations.application.ports import ChargeOutcome
 from credits_service.modules.generations.domain.models import Generation
 
 
@@ -103,3 +110,36 @@ class InMemoryGenerationRepository:
     async def save(self, generation: Generation) -> None:
         self.generations[generation.id] = generation.model_copy(deep=True)
         self.saves += 1
+
+
+class FakeCreditsPort:
+    def __init__(self, *, balance: int) -> None:
+        self.balance = balance
+        self.charges: list[tuple[int, int, UUID]] = []
+        self.refunds: list[tuple[int, UUID]] = []
+
+    async def charge(self, *, user_id: int, amount: int, generation_id: UUID) -> ChargeOutcome:
+        self.charges.append((user_id, amount, generation_id))
+        if self.balance < amount:
+            return ChargeOutcome(charged=False, balance=self.balance)
+        self.balance -= amount
+        return ChargeOutcome(charged=True, balance=self.balance)
+
+    async def refund(self, *, user_id: int, generation_id: UUID) -> None:
+        self.refunds.append((user_id, generation_id))
+
+
+class FakeBillingFacade:
+    def __init__(self) -> None:
+        self.charge_result = ChargeResult(status=ChargeStatus.CHARGED, balance=0)
+        self.refund_result = RefundResult(status=RefundStatus.REFUNDED, amount=0)
+        self.charges: list[tuple[int, int, str]] = []
+        self.refunds: list[tuple[int, str]] = []
+
+    async def charge(self, *, user_id: int, amount: int, reference: str) -> ChargeResult:
+        self.charges.append((user_id, amount, reference))
+        return self.charge_result
+
+    async def refund(self, *, user_id: int, reference: str) -> RefundResult:
+        self.refunds.append((user_id, reference))
+        return self.refund_result

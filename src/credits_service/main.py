@@ -9,6 +9,10 @@ from credits_service.bootstrap.logging import configure_logging
 from credits_service.bootstrap.settings import Settings
 from credits_service.modules.billing.presentation.router import ERROR_STATUS as BILLING_ERRORS
 from credits_service.modules.billing.presentation.router import router as billing_router
+from credits_service.modules.generations.presentation.router import (
+    ERROR_STATUS as GENERATIONS_ERRORS,
+)
+from credits_service.modules.generations.presentation.router import router as generations_router
 from credits_service.shared_kernel.infrastructure.db import create_engine, create_session_factory
 from credits_service.shared_kernel.presentation.errors import register_exception_handlers
 from credits_service.shared_kernel.presentation.health import build_health_router
@@ -51,9 +55,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             await engine.dispose()
 
     app = _ProblemDetailsApp(title="credits-service", version="0.1.0", lifespan=lifespan)
-    register_exception_handlers(app, status_by_code=BILLING_ERRORS)
+    status_by_code = dict(BILLING_ERRORS)
+    for code, status in GENERATIONS_ERRORS.items():
+        if status_by_code.setdefault(code, status) != status:
+            raise ValueError(
+                f"Conflicting HTTP statuses for {code}: {status_by_code[code]} and {status}"
+            )
+    register_exception_handlers(app, status_by_code=status_by_code)
     app.include_router(build_health_router(get_session))
     app.include_router(billing_router)
+    app.include_router(generations_router)
     return app
 
 

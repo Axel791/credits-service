@@ -122,12 +122,25 @@ async def db_engine(migrated_database: None) -> AsyncIterator[AsyncEngine]:
         await engine.dispose()
 
 
-_TRUNCATE = text("TRUNCATE billing.ledger_entries, billing.accounts RESTART IDENTITY CASCADE")
+_TRUNCATE = text(
+    "TRUNCATE billing.ledger_entries, billing.accounts, generations.generations "
+    "RESTART IDENTITY CASCADE"
+)
 _BALANCE_MISMATCH = text("""
     SELECT a.user_id, a.balance, COALESCE(SUM(e.amount), 0) AS ledger_balance
     FROM billing.accounts a
     LEFT JOIN billing.ledger_entries e ON e.user_id = a.user_id
     GROUP BY a.user_id, a.balance HAVING a.balance <> COALESCE(SUM(e.amount), 0)
+""")
+
+
+_GENERATION_MISMATCH = text("""
+    SELECT g.id, g.status FROM generations.generations g
+    LEFT JOIN billing.ledger_entries c ON c.kind = 'charge' AND c.reference = g.id::text
+    LEFT JOIN billing.ledger_entries r ON r.kind = 'refund' AND r.reference = g.id::text
+    WHERE c.id IS NULL OR c.amount <> -g.cost OR c.user_id <> g.user_id
+       OR (g.status = 'failed') <> (r.id IS NOT NULL)
+       OR (r.id IS NOT NULL AND (r.amount <> g.cost OR r.user_id <> g.user_id))
 """)
 
 
@@ -138,6 +151,7 @@ async def isolated_database(db_engine: AsyncEngine) -> AsyncIterator[None]:
         yield
         async with db_engine.connect() as connection:
             assert (await connection.execute(_BALANCE_MISMATCH)).all() == []
+            assert (await connection.execute(_GENERATION_MISMATCH)).all() == []
     finally:
         async with db_engine.begin() as connection:
             await connection.execute(_TRUNCATE)

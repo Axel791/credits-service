@@ -1,6 +1,7 @@
 from datetime import UTC, datetime
 
 import pytest
+from httpx import AsyncClient
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
@@ -46,3 +47,52 @@ async def _apply_two_topups(session: AsyncSession) -> None:
         account.top_up(payment_id="settled", amount=8, now=now)
         await accounts.save(account)
         await uow.commit()
+
+
+async def test_failed_generation_write_rolls_back_charge_and_refund(
+    client: AsyncClient, db_engine: AsyncEngine, top_up: TopUpCall
+) -> None:
+    await top_up(42, 10)
+    initial = await client.get("/balance", params={"user_id": 42})
+    assert initial.status_code == 200
+
+    # Introduce a real database failure at the last write of each multi-module operation.
+    async with db_engine.begin() as connection:
+        await connection.execute(
+            text("""
+            ALTER TABLE generations.generations ADD CONSTRAINT test_reject_write
+            CHECK (prompt IS DISTINCT FROM 'reject' AND status <> 'failed')
+        """)
+        )
+    try:
+        create_error = await client.post("/generations", json={"user_id": 42, "prompt": "reject"})
+        assert create_error.status_code == 500
+        assert create_error.json()["code"] == "INTERNAL_ERROR"
+        assert (await client.get("/balance", params={"user_id": 42})).json() == initial.json()
+
+        created = await client.post("/generations", json={"user_id": 42})
+        assert created.status_code == 201
+        pending = created.json()
+        charged = (await client.get("/balance", params={"user_id": 42})).json()
+        assert charged["balance"] == 0
+        complete_error = await client.post(
+            f"/generations/{pending['id']}/complete", json={"ok": False}
+        )
+        assert complete_error.status_code == 500
+        assert complete_error.json()["code"] == "INTERNAL_ERROR"
+        assert (await client.get("/balance", params={"user_id": 42})).json() == charged
+        async with db_engine.connect() as connection:
+            rows = await connection.execute(
+                text("SELECT status, completed_at FROM generations.generations")
+            )
+            assert rows.all() == [("pending", None)]
+    finally:
+        async with db_engine.begin() as connection:
+            await connection.execute(
+                text("ALTER TABLE generations.generations DROP CONSTRAINT test_reject_write")
+            )
+
+    retry = await client.post(f"/generations/{pending['id']}/complete", json={"ok": False})
+    assert retry.status_code == 200
+    assert retry.json()["status"] == "failed"
+    assert (await client.get("/balance", params={"user_id": 42})).json()["balance"] == 10

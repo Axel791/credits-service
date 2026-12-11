@@ -8,6 +8,7 @@ from sqlalchemy.pool import NullPool
 
 from credits_service.bootstrap.settings import Settings
 from credits_service.modules.billing.infrastructure import tables as billing_tables  # noqa: F401 -- register billing metadata
+from credits_service.modules.generations.infrastructure import tables as generation_tables  # noqa: F401 -- register generation metadata
 from credits_service.shared_kernel.infrastructure.orm import Base
 
 target_metadata = Base.metadata

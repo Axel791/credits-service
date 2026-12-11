@@ -1,3 +1,6 @@
+from datetime import UTC, datetime
+from uuid import uuid4
+
 import pytest
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
@@ -59,3 +62,35 @@ async def test_account_rejects_negative_balance(db_engine: AsyncEngine) -> None:
                 text("INSERT INTO billing.accounts (user_id, balance) VALUES (1,-1)")
             )
         assert constraint_name_of(error.value) == "ck_accounts_balance_non_negative"
+
+
+@pytest.mark.parametrize(
+    ("status", "cost", "with_completion", "constraint"),
+    [
+        ("other", 10, True, "ck_generations_status_valid"),
+        ("pending", 0, False, "ck_generations_cost_positive"),
+        ("pending", -1, False, "ck_generations_cost_positive"),
+        ("pending", 10, True, "ck_generations_completed_at_matches_status"),
+        ("done", 10, False, "ck_generations_completed_at_matches_status"),
+        ("failed", 10, False, "ck_generations_completed_at_matches_status"),
+    ],
+)
+async def test_generation_constraints(
+    db_engine: AsyncEngine, status: str, cost: int, with_completion: bool, constraint: str
+) -> None:
+    async with db_engine.connect() as conn:
+        with pytest.raises(IntegrityError) as error:
+            await conn.execute(
+                text(
+                    "INSERT INTO generations.generations "
+                    "(id, user_id, status, cost, created_at, completed_at) "
+                    "VALUES (:id, 1, :status, :cost, now(), :completed_at)"
+                ),
+                {
+                    "id": uuid4(),
+                    "status": status,
+                    "cost": cost,
+                    "completed_at": datetime.now(UTC) if with_completion else None,
+                },
+            )
+        assert constraint_name_of(error.value) == constraint

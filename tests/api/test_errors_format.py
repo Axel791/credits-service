@@ -1,3 +1,5 @@
+from uuid import uuid4
+
 from httpx import AsyncClient
 
 from tests.conftest import TopUpCall
@@ -40,9 +42,38 @@ async def test_openapi_advertises_problem_details(client: AsyncClient) -> None:
     for path, method, statuses in [
         ("/topup", "post", (409, 422, 503)),
         ("/balance", "get", (422, 503)),
+        ("/generations", "post", (402, 422, 503)),
+        ("/generations/{generation_id}/complete", "post", (404, 409, 422, 503)),
     ]:
         responses = document["paths"][path][method]["responses"]
         for status in statuses:
             assert responses[str(status)]["content"] == {
                 "application/problem+json": {"schema": {"$ref": "#/components/schemas/ProblemOut"}}
             }
+
+
+async def test_insufficient_balance_problem_details(client: AsyncClient) -> None:
+    response = await client.post("/generations", json={"user_id": 1})
+    assert response.status_code == 402
+    assert response.headers["Content-Type"] == "application/problem+json"
+    assert response.json() == {
+        "type": "/problems/insufficient-credits",
+        "title": "Insufficient credits",
+        "status": 402,
+        "detail": "Balance 0, required 10",
+        "code": "INSUFFICIENT_CREDITS",
+    }
+
+
+async def test_missing_generation_problem_details(client: AsyncClient) -> None:
+    generation_id = uuid4()
+    response = await client.post(f"/generations/{generation_id}/complete", json={"ok": True})
+    assert response.status_code == 404
+    assert response.headers["Content-Type"] == "application/problem+json"
+    assert response.json() == {
+        "type": "/problems/generation-not-found",
+        "title": "Generation not found",
+        "status": 404,
+        "detail": f"Generation {generation_id} not found",
+        "code": "GENERATION_NOT_FOUND",
+    }

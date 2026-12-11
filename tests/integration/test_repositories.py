@@ -1,4 +1,5 @@
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
+from uuid import uuid4
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
@@ -7,6 +8,10 @@ from credits_service.modules.billing.domain.models import OperationKind
 from credits_service.modules.billing.infrastructure.repositories import (
     SqlAlchemyAccountRepository,
     SqlAlchemyLedgerRepository,
+)
+from credits_service.modules.generations.domain.models import Generation, GenerationStatus
+from credits_service.modules.generations.infrastructure.repositories import (
+    SqlAlchemyGenerationRepository,
 )
 
 
@@ -39,3 +44,29 @@ async def test_saved_entries_preserve_values_and_order(db_engine: AsyncEngine) -
         assert stored is not None
         assert stored.model_dump() == second.model_dump()
         assert stored.created_at.utcoffset() == now.utcoffset()
+
+
+async def test_generation_round_trip_and_completion(db_engine: AsyncEngine) -> None:
+    now = datetime(2026, 1, 1, tzinfo=UTC)
+    generation = Generation.create(user_id=7, cost=3, prompt="Привет!\n Вторая строка.", now=now)
+    async with AsyncSession(db_engine) as session, session.begin():
+        accounts = SqlAlchemyAccountRepository(session)
+        account = await accounts.get_or_create_for_update(generation.user_id)
+        account.top_up(amount=3, payment_id="round-trip", now=now)
+        account.charge(amount=generation.cost, reference=str(generation.id), now=now)
+        await accounts.save(account)
+        await SqlAlchemyGenerationRepository(session).add(generation)
+    async with AsyncSession(db_engine) as session, session.begin():
+        generations = SqlAlchemyGenerationRepository(session)
+        assert await generations.get_for_update(uuid4()) is None
+        stored = await generations.get_for_update(generation.id)
+        assert stored is not None
+        assert stored.model_dump() == generation.model_dump()
+        assert stored.status is GenerationStatus.PENDING
+        stored.complete(ok=True, now=now + timedelta(minutes=1))
+        await generations.save(stored)
+    async with AsyncSession(db_engine) as session:
+        completed = await SqlAlchemyGenerationRepository(session).get_for_update(generation.id)
+        assert completed is not None
+        assert completed.status is GenerationStatus.DONE
+        assert completed.model_dump() == stored.model_dump()
