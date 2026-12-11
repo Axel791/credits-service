@@ -8,6 +8,9 @@
 .import_linter_cache
 .env
 .env.*
+**/.env
+**/.env.*
+**/*.env
 docs
 AGENTS.md
 tech_analysis.html

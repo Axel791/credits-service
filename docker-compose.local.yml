@@ -1,14 +1,14 @@
 name: credits-service-local
 
 x-local-settings: &local-settings
-  APP_ENV: local
-  LOG_LEVEL: ${LOG_LEVEL:?}
+  DEPLOYMENT_ENV: local
 
 services:
+  db:
+    environment: *local-settings
+
   app:
-    environment:
-      <<: *local-settings
-      GUNICORN_CMD_ARGS: --bind=0.0.0.0:${APP_PORT:?} --log-level=${LOG_LEVEL:?}
+    environment: *local-settings
 
   migrate:
     environment: *local-settings
@@ -49,7 +49,9 @@ services:
       context: .
       target: smoke
     environment:
+      SMOKE_FUNDED_USER_ID: ${SMOKE_FUNDED_USER_ID:-}
       BASE_URL: http://app:${APP_PORT:?}
+      GENERATION_COST: ${GENERATION_COST:?}
     depends_on:
       app:
         condition: service_healthy

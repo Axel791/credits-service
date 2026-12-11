@@ -3,12 +3,14 @@ x-runtime: &runtime
     context: .
     target: runtime
   image: ${COMPOSE_PROJECT_NAME}-runtime
-  secrets:
-    - DATABASE_URL
+
+x-deployment: &deployment
+  APP_ENV: ${APP_ENV:?}
+  DEPLOYMENT_ENV: prod
+  LOG_LEVEL: ${LOG_LEVEL:?}
 
 x-settings: &settings
-  APP_ENV: prod
-  LOG_LEVEL: INFO
+  <<: *deployment
   DB_POOL_SIZE: ${DB_POOL_SIZE:?}
   DB_MAX_OVERFLOW: ${DB_MAX_OVERFLOW:?}
   DB_POOL_TIMEOUT_S: ${DB_POOL_TIMEOUT_S:?}
@@ -20,10 +22,15 @@ services:
   db:
     image: postgres:18-alpine
     environment:
+      <<: *deployment
       PGPORT: ${POSTGRES_PORT:?}
       POSTGRES_USER: ${POSTGRES_USER:?}
       POSTGRES_DB: ${POSTGRES_DB:?}
       POSTGRES_PASSWORD_FILE: /run/secrets/POSTGRES_PASSWORD
+    entrypoint: ["/bin/sh", "/run/credits-entrypoint", "docker-entrypoint.sh"]
+    configs:
+      - source: deployment_entrypoint
+        target: /run/credits-entrypoint
     command: ["postgres", "-p", "${POSTGRES_PORT:?}"]
     secrets:
       - POSTGRES_PASSWORD
@@ -37,7 +44,12 @@ services:
 
   migrate:
     <<: *runtime
-    command: ["alembic", "upgrade", "head"]
+    command: ["python", "scripts/migrate.py"]
+    secrets:
+      - source: MIGRATION_DATABASE_URL
+        target: DATABASE_URL
+      - source: DATABASE_URL
+        target: RUNTIME_DATABASE_URL
     environment: *settings
     depends_on:
       db:
@@ -45,11 +57,12 @@ services:
 
   app:
     <<: *runtime
+    secrets:
+      - DATABASE_URL
     environment:
       <<: *settings
       APP_PORT: ${APP_PORT:?}
       WEB_CONCURRENCY: ${WEB_CONCURRENCY:?}
-      GUNICORN_CMD_ARGS: --bind=0.0.0.0:${APP_PORT:?} --log-level=info
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -64,6 +77,10 @@ services:
       retries: 10
       start_period: 5s
 
+configs:
+  deployment_entrypoint:
+    file: ./scripts/container_entrypoint.sh
+
 networks:
   default:
     internal: true
@@ -72,6 +89,8 @@ volumes:
   pgdata:
 
 secrets:
+  MIGRATION_DATABASE_URL:
+    environment: MIGRATION_DATABASE_URL
   DATABASE_URL:
     environment: DATABASE_URL
   POSTGRES_PASSWORD:

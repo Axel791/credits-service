@@ -1,6 +1,6 @@
-LOCAL = docker-compose --env-file .env -f docker-compose.yml -f docker-compose.local.yml
+LOCAL = python3 scripts/docker_compose.py local .env
 PROD_ENV_FILE ?= .env.prod
-PROD = docker-compose --env-file "$(PROD_ENV_FILE)" -f docker-compose.yml -f docker-compose.prod.yml
+PROD = python3 scripts/docker_compose.py prod "$(PROD_ENV_FILE)"
 PYTEST_ARGS ?=
 
 .PHONY: init-local init-prod install up down prod-up prod-down logs migrate test test-local lint fmt smoke
@@ -30,7 +30,7 @@ logs:
 	$(LOCAL) logs -f app
 
 migrate:
-	$(LOCAL) run --rm migrate
+	$(LOCAL) run --rm --build migrate
 
 test: init-local
 	$(LOCAL) run --rm --build tests pytest $(PYTEST_ARGS)

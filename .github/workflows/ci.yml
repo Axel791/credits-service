@@ -49,18 +49,57 @@ jobs:
         run: |
           set -euo pipefail
           make init-prod PROD_ENV_FILE="$RUNNER_TEMP/.env.prod"
-          for env_file in .env "$RUNNER_TEMP/.env.prod"; do
-            docker-compose --env-file "$env_file" --profile '*' config --format json |
-              jq -e 'all(.services[];
-                ((.ports // []) | length == 0) and .network_mode != "host" and
-                ((.environment // {}) | has("DATABASE_URL") or has("TEST_DATABASE_URL")
-                  or has("POSTGRES_PASSWORD") | not))' >/dev/null
+          for mode in local prod; do
+            env_file=.env
+            if [[ "$mode" == prod ]]; then env_file="$RUNNER_TEMP/.env.prod"; fi
+            COMPOSE_PROJECT_NAME=shared python3 scripts/docker_compose.py "$mode" "$env_file" \
+              --profile '*' config --format json |
+              jq -e --arg project "credits-service-$mode" '
+                .name == $project and .volumes.pgdata.name == ($project + "_pgdata") and
+                all(.services[];
+                  ((.ports // []) | length == 0) and .network_mode != "host" and
+                  ((.environment // {}) | keys | all(test("(DATABASE_URL|PASSWORD)$") | not)))' >/dev/null
           done
-          docker-compose --env-file "$RUNNER_TEMP/.env.prod" --profile '*' config --format json |
+          python3 scripts/docker_compose.py prod "$RUNNER_TEMP/.env.prod" --profile '*' config --format json |
             jq -e '(.services | keys) == ["app", "db", "migrate"] and
               .services.app.environment.APP_ENV == "prod" and
-              .services.app.environment.LOG_LEVEL == "INFO"' >/dev/null
+              .services.app.environment.LOG_LEVEL == "INFO" and
+              ([.services.app.secrets[].source] == ["DATABASE_URL"])' >/dev/null
       - run: make test
+      - name: Start Gunicorn and verify the HTTP lifecycle at a custom price
+        env:
+          GENERATION_COST: "5"
+        run: make up && make smoke
+      - name: Start production with its own database and credentials
+        run: |
+          make prod-up PROD_ENV_FILE="$RUNNER_TEMP/.env.prod"
+          python3 scripts/docker_compose.py prod "$RUNNER_TEMP/.env.prod" exec -T app python - <<'PY'
+          import asyncio
+          from sqlalchemy import text
+          from sqlalchemy.ext.asyncio import create_async_engine
+          from credits_service.bootstrap.settings import Settings
+
+          async def check_role():
+              engine = create_async_engine(Settings().database_url.get_secret_value())
+              async with engine.connect() as connection:
+                  privileges = await connection.execute(text("""
+                      SELECT rolsuper, rolcreaterole, rolcreatedb,
+                             has_schema_privilege(current_user, 'billing', 'CREATE'),
+                             has_table_privilege(current_user, 'billing.refund_reservations', 'DELETE')
+                      FROM pg_roles WHERE rolname = current_user
+                  """))
+                  assert tuple(privileges.one()) == (False, False, False, False, True)
+              await engine.dispose()
+
+          asyncio.run(check_role())
+          PY
+      - name: Stop local and production stacks
+        if: always()
+        run: |
+          if [[ -f .env ]]; then make down; fi
+          if [[ -f "$RUNNER_TEMP/.env.prod" ]]; then
+            make prod-down PROD_ENV_FILE="$RUNNER_TEMP/.env.prod"
+          fi
 
   docker:
     runs-on: ubuntu-latest
