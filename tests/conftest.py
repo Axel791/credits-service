@@ -1,5 +1,42 @@
+import os
+import subprocess
+import sys
+from collections.abc import AsyncIterator, Callable, Coroutine
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
+from pathlib import Path
+from typing import Any, Protocol
+from uuid import uuid4
+
 import pytest
 import pytest_asyncio
+from asgi_lifespan import LifespanManager
+from fastapi import FastAPI
+from httpx import ASGITransport, AsyncClient, Response
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncEngine
+
+from credits_service.bootstrap.settings import Settings
+from credits_service.main import create_app
+from credits_service.shared_kernel.infrastructure.db import create_engine
+
+ROOT = Path(__file__).resolve().parents[1]
+TEST_DATABASE_URL = os.environ.get(
+    "TEST_DATABASE_URL", "postgresql+asyncpg://credits:credits@localhost:5433/credits_test"
+)
+
+
+class TopUpCall(Protocol):
+    async def __call__(
+        self, user_id: int, amount: int, payment_id: str | None = None
+    ) -> dict[str, Any]: ...
+
+
+type BalanceOf = Callable[[int], Coroutine[Any, Any, int]]
+type CreateGenerationCall = Callable[[int], Coroutine[Any, Any, Response]]
+
+
+class MakeClient(Protocol):
+    def __call__(self, **overrides: object) -> AbstractAsyncContextManager[AsyncClient]: ...
 
 
 def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
@@ -7,3 +44,134 @@ def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
     for item in items:
         if pytest_asyncio.is_async_test(item):
             item.add_marker(session_loop, append=False)
+
+
+def make_test_settings(**overrides: object) -> Settings:
+    return Settings.model_validate(
+        {
+            "database_url": TEST_DATABASE_URL,
+            "db_pool_size": 30,
+            "db_max_overflow": 10,
+            "db_lock_timeout_ms": 3000,
+            "generation_cost": 10,
+            **overrides,
+        }
+    )
+
+
+def run_alembic(*args: str) -> str:
+    result = subprocess.run(  # noqa: S603 -- fixed executable and project-owned migration commands.
+        [sys.executable, "-m", "alembic", *args],
+        cwd=ROOT,
+        env={**os.environ, "DATABASE_URL": TEST_DATABASE_URL},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    output = result.stdout + result.stderr
+    assert result.returncode == 0, output
+    return output
+
+
+@pytest.fixture(scope="session")
+def migrated_database() -> None:
+    run_alembic("upgrade", "head")
+
+
+@pytest_asyncio.fixture(scope="session", loop_scope="session")
+async def app(migrated_database: None) -> AsyncIterator[FastAPI]:
+    application = create_app(make_test_settings())
+    async with LifespanManager(application):
+        yield application
+
+
+@pytest_asyncio.fixture
+async def client(app: FastAPI) -> AsyncIterator[AsyncClient]:
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as http:
+        yield http
+
+
+@pytest.fixture
+def make_client(migrated_database: None) -> MakeClient:
+    @asynccontextmanager
+    async def open_client(**overrides: object) -> AsyncIterator[AsyncClient]:
+        application = create_app(make_test_settings(**overrides))
+        async with (
+            LifespanManager(application),
+            AsyncClient(transport=ASGITransport(app=application), base_url="http://test") as http,
+        ):
+            yield http
+
+    return open_client
+
+
+@pytest_asyncio.fixture(scope="session", loop_scope="session")
+async def db_engine(migrated_database: None) -> AsyncIterator[AsyncEngine]:
+    settings = make_test_settings()
+    engine = create_engine(
+        url=settings.database_url,
+        pool_size=settings.db_pool_size,
+        max_overflow=settings.db_max_overflow,
+        pool_timeout_s=settings.db_pool_timeout_s,
+        lock_timeout_ms=settings.db_lock_timeout_ms,
+        statement_timeout_ms=settings.db_statement_timeout_ms,
+    )
+    try:
+        yield engine
+    finally:
+        await engine.dispose()
+
+
+_TRUNCATE = text("TRUNCATE billing.ledger_entries, billing.accounts RESTART IDENTITY CASCADE")
+_BALANCE_MISMATCH = text("""
+    SELECT a.user_id, a.balance, COALESCE(SUM(e.amount), 0) AS ledger_balance
+    FROM billing.accounts a
+    LEFT JOIN billing.ledger_entries e ON e.user_id = a.user_id
+    GROUP BY a.user_id, a.balance HAVING a.balance <> COALESCE(SUM(e.amount), 0)
+""")
+
+
+async def isolated_database(db_engine: AsyncEngine) -> AsyncIterator[None]:
+    async with db_engine.begin() as connection:
+        await connection.execute(_TRUNCATE)
+    try:
+        yield
+        async with db_engine.connect() as connection:
+            assert (await connection.execute(_BALANCE_MISMATCH)).all() == []
+    finally:
+        async with db_engine.begin() as connection:
+            await connection.execute(_TRUNCATE)
+
+
+@pytest.fixture
+def top_up(client: AsyncClient) -> TopUpCall:
+    async def request(user_id: int, amount: int, payment_id: str | None = None) -> dict[str, Any]:
+        response = await client.post(
+            "/topup",
+            json={"user_id": user_id, "amount": amount, "payment_id": payment_id or str(uuid4())},
+        )
+        assert response.status_code == 200, response.text
+        payload: dict[str, Any] = response.json()
+        return payload
+
+    return request
+
+
+@pytest.fixture
+def balance_of(client: AsyncClient) -> BalanceOf:
+    async def request(user_id: int) -> int:
+        response = await client.get("/balance", params={"user_id": user_id})
+        assert response.status_code == 200, response.text
+        balance = response.json()["balance"]
+        assert isinstance(balance, int)
+        return balance
+
+    return request
+
+
+@pytest.fixture
+def create_generation(client: AsyncClient) -> CreateGenerationCall:
+    async def request(user_id: int) -> Response:
+        return await client.post("/generations", json={"user_id": user_id})
+
+    return request

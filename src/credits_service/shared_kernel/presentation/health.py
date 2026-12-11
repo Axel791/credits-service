@@ -8,6 +8,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from credits_service.shared_kernel.presentation.errors import problem_response
+from credits_service.shared_kernel.presentation.schemas import ProblemOut
 
 
 def build_health_router(
@@ -19,7 +20,7 @@ def build_health_router(
     async def live() -> dict[str, str]:
         return {"status": "ok"}
 
-    @router.get("/ready", response_model=dict[str, str])
+    @router.get("/ready", response_model=dict[str, str], responses={503: {"model": ProblemOut}})
     async def ready(
         session: Annotated[AsyncSession, Depends(session_dependency)],
     ) -> dict[str, str] | JSONResponse:

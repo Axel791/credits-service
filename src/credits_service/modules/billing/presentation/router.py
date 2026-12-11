@@ -1,0 +1,49 @@
+from collections.abc import Mapping
+from typing import Annotated, Final
+
+from fastapi import APIRouter, Depends, Query, Response
+
+from credits_service.modules.billing.application.commands import TopUp
+from credits_service.modules.billing.application.queries import GetBalance, GetBalanceHandler
+from credits_service.modules.billing.application.top_up import TopUpHandler
+from credits_service.modules.billing.presentation.dependencies import (
+    get_balance_handler,
+    get_top_up_handler,
+)
+from credits_service.modules.billing.presentation.schemas import BalanceOut, TopUpIn, TopUpOut
+from credits_service.shared_kernel.domain.types import MAX_BIGINT
+from credits_service.shared_kernel.presentation.headers import IDEMPOTENT_REPLAYED_HEADER
+from credits_service.shared_kernel.presentation.schemas import ProblemOut
+
+ERROR_STATUS: Final[Mapping[str, int]] = {"PAYMENT_ID_CONFLICT": 409}
+
+router = APIRouter(
+    tags=["billing"], responses={422: {"model": ProblemOut}, 503: {"model": ProblemOut}}
+)
+
+
+@router.post(
+    "/topup", status_code=200, response_model=TopUpOut, responses={409: {"model": ProblemOut}}
+)
+async def top_up(
+    payload: TopUpIn,
+    response: Response,
+    handler: Annotated[TopUpHandler, Depends(get_top_up_handler)],
+) -> TopUpOut:
+    result = await handler(
+        TopUp(user_id=payload.user_id, payment_id=payload.payment_id, amount=payload.amount)
+    )
+    if result.replayed:
+        response.headers[IDEMPOTENT_REPLAYED_HEADER] = "true"
+    return TopUpOut.from_entry(result.entry)
+
+
+@router.get("/balance", response_model=BalanceOut)
+async def get_balance(
+    handler: Annotated[GetBalanceHandler, Depends(get_balance_handler)],
+    user_id: Annotated[int, Query(gt=0, le=MAX_BIGINT)],
+    limit: Annotated[int, Query(ge=1, le=100)] = 50,
+    cursor: Annotated[int | None, Query(gt=0, le=MAX_BIGINT)] = None,
+) -> BalanceOut:
+    view = await handler(GetBalance(user_id=user_id, limit=limit, cursor=cursor))
+    return BalanceOut.from_view(view)

@@ -7,6 +7,7 @@ from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import NullPool
 
 from credits_service.bootstrap.settings import Settings
+from credits_service.modules.billing.infrastructure import tables as billing_tables  # noqa: F401 -- register billing metadata
 from credits_service.shared_kernel.infrastructure.orm import Base
 
 target_metadata = Base.metadata
