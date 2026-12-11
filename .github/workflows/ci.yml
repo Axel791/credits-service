@@ -19,30 +19,48 @@ jobs:
 
   test:
     runs-on: ubuntu-latest
-    services:
-      postgres:
-        image: postgres:18-alpine
-        env:
-          POSTGRES_USER: credits
-          POSTGRES_PASSWORD: credits
-          POSTGRES_DB: credits_test
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U credits -d credits_test"
-          --health-interval 2s
-          --health-timeout 3s
-          --health-retries 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.13"
-      - run: pipx install --force --python "$(command -v python)" poetry==2.4.1
-      - run: poetry install
-      - run: poetry run pytest
-        env:
-          TEST_DATABASE_URL: postgresql+asyncpg://credits:credits@localhost:5432/credits_test
+      - name: Locate Docker Compose
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! command -v docker-compose >/dev/null; then
+            plugin=$(docker info --format '{{range .ClientInfo.Plugins}}{{if eq .Name "compose"}}{{.Path}}{{end}}{{end}}')
+            if [[ ! -x "$plugin" ]]; then
+              echo "Docker Compose plugin not found" >&2
+              exit 1
+            fi
+            bin="$RUNNER_TEMP/compose-bin"
+            mkdir -p "$bin"
+            ln -s "$plugin" "$bin/docker-compose"
+            echo "$bin" >> "$GITHUB_PATH"
+            export PATH="$bin:$PATH"
+          fi
+          version=$(docker-compose version --short)
+          if [[ ! "$version" =~ ^v?([0-9]+)\. || ${BASH_REMATCH[1]} -lt 2 ]]; then
+            echo "Docker Compose 2 or later is required, found $version" >&2
+            exit 1
+          fi
+          printf 'Docker Compose %s\n' "$version"
+      - run: make init-local
+      - name: Check isolation of local and production services
+        shell: bash
+        run: |
+          set -euo pipefail
+          make init-prod PROD_ENV_FILE="$RUNNER_TEMP/.env.prod"
+          for env_file in .env "$RUNNER_TEMP/.env.prod"; do
+            docker-compose --env-file "$env_file" --profile '*' config --format json |
+              jq -e 'all(.services[];
+                ((.ports // []) | length == 0) and .network_mode != "host" and
+                ((.environment // {}) | has("DATABASE_URL") or has("TEST_DATABASE_URL")
+                  or has("POSTGRES_PASSWORD") | not))' >/dev/null
+          done
+          docker-compose --env-file "$RUNNER_TEMP/.env.prod" --profile '*' config --format json |
+            jq -e '(.services | keys) == ["app", "db", "migrate"] and
+              .services.app.environment.APP_ENV == "prod" and
+              .services.app.environment.LOG_LEVEL == "INFO"' >/dev/null
+      - run: make test
 
   docker:
     runs-on: ubuntu-latest
@@ -50,3 +68,4 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: docker build --target runtime .
       - run: docker build --target test .
+      - run: docker build --target smoke .

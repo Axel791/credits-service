@@ -38,9 +38,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         resolved = settings or Settings()
-        configure_logging(resolved.log_level)
+        configure_logging(resolved.log_level, app_env=resolved.app_env)
         engine = create_engine(
-            url=resolved.database_url,
+            url=resolved.database_url.get_secret_value(),
             pool_size=resolved.db_pool_size,
             max_overflow=resolved.db_max_overflow,
             pool_timeout_s=resolved.db_pool_timeout_s,

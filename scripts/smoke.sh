@@ -2,7 +2,7 @@
 set -euo pipefail
 
 export LC_ALL=C
-base_url=${BASE_URL:-http://localhost:8000}
+base_url=${BASE_URL:?Set BASE_URL to the service URL}
 base_url=${base_url%/}
 workdir=$(mktemp -d "${TMPDIR:-/tmp}/credits-smoke.XXXXXX")
 trap 'rm -rf "$workdir"' EXIT

@@ -6,43 +6,59 @@
 
 ## Запуск
 
-Из корня репозитория выполните команду в окружении с Docker Compose.
+### Локально
+
+Из корня проекта выполните `make up`. Для запуска нужны Docker, команда `docker-compose`, Make и Python 3. При первом запуске создаётся приватный `.env` с отдельными случайными паролями для рабочей и тестовой БД. Повторный запуск сохраняет файл. Те же действия по отдельности:
 
 ```sh
-docker compose up --build
-```
-
-Compose поднимет PostgreSQL 18, применит миграции Alembic и запустит приложение. Схемы запросов и ответов можно открыть в [Swagger UI](http://localhost:8000/docs).
-
-В другом терминале проверьте полный сценарий пополнения, списания и возврата.
-
-```sh
+make init-local
+docker-compose up --build --wait
 make smoke
 ```
 
-Для остановки выполните `docker compose down`. Данные сохранятся в томе `pgdata`. Команда `make down` также удаляет том с данными.
+`docker-compose.local.yml` подключает локальные настройки, тестовую БД, контейнеры для pytest и smoke. Уровень локальных логов задаёт `LOG_LEVEL` в `.env`. Приложение и PostgreSQL слушают порты из этого файла внутри сети Docker. Портов на хосте нет. Проверка HTTP из той же сети:
+
+```sh
+docker-compose run --rm --no-deps smoke sh -c 'curl -fsS "$BASE_URL/health/ready"'
+```
+
+### Production
+
+```sh
+make init-prod
+make prod-up
+```
+
+`make init-prod` один раз создаёт `.env.prod` с правами `0600`. Перед запуском задайте в нём параметры своего окружения. При повторном запуске с существующим томом PostgreSQL используйте сохранённый env-файл с действующими реквизитами. Если env-файл предоставляет система деплоя, сразу выполните `make prod-up PROD_ENV_FILE=/путь/к/файлу`. Эквивалентная команда для стандартного файла:
+
+```sh
+docker-compose --env-file .env.prod -f docker-compose.yml -f docker-compose.prod.yml up --build --wait
+```
+
+У local и prod отдельные проекты, сети и тома. В production запускаются PostgreSQL, одноразовая миграция и Gunicorn. Уровень логов приложения и Gunicorn зафиксирован на `INFO`. При запуске Python вне Docker сочетание `APP_ENV=prod` и `LOG_LEVEL=DEBUG` отклоняется. Для внутреннего клиента адрес приложения имеет вид `http://app:<APP_PORT>`. Если нужен доступ через существующий reverse proxy, он должен иметь доступ к этой сети. Swagger доступен по пути `/docs` через тот же маршрут.
+
+`DATABASE_URL` получают только приложение и миграции. PostgreSQL читает пароль через `POSTGRES_PASSWORD_FILE`, pytest получает отдельный `TEST_DATABASE_URL`. Docker Compose монтирует значения из приватного env-файла в `/run/secrets`. В Git хранятся только шаблоны с пустыми паролями. При ручной настройке пароля со спецсимволами задайте в `DATABASE_URL` его URL-кодированное значение. Для остановки выполните `make down` или `make prod-down`. Обе команды сохраняют данные PostgreSQL.
 
 ## Примеры запросов
 
-Выполните команды в одном терминале. На свежей базе с ценой по умолчанию пользователь получит 10 кредитов, потратит их на генерацию и получит обратно после неудачного завершения.
+После `make up` и `make smoke` примеры можно выполнить на свежем счёте из контейнера в сети локального приложения. Команды пополняют баланс на 10 кредитов и возвращают их после неудачной генерации.
 
 ```sh
-base_url=http://localhost:8000
+docker-compose run --rm -T --no-deps smoke sh -eu <<'SH'
+curl -fsS "$BASE_URL/health/live"
+curl -fsS "$BASE_URL/health/ready"
 
-curl -fsS "$base_url/health/live"
-curl -fsS "$base_url/health/ready"
-
-curl -i "$base_url/topup" -H 'Content-Type: application/json' \
+curl -fsS "$BASE_URL/topup" -H 'Content-Type: application/json' \
   -d '{"user_id":1,"payment_id":"example-001","amount":10}'
 
-generation_id=$(curl -fsS "$base_url/generations" -H 'Content-Type: application/json' \
-  -d '{"user_id":1,"prompt":"Кот у окна"}' | \
-  docker compose exec -T app python -c 'import json, sys; print(json.load(sys.stdin)["id"])')
+generation_id=$(curl -fsS "$BASE_URL/generations" -H 'Content-Type: application/json' \
+  -d '{"user_id":1,"prompt":"Кот у окна"}' | sed -n 's/.*"id":"\([^"]*\)".*/\1/p')
 
-curl -i "$base_url/generations/$generation_id/complete" -H 'Content-Type: application/json' \
+curl -fsS "$BASE_URL/generations/$generation_id/complete" -H 'Content-Type: application/json' \
   -d '{"ok":false}'
 
-curl -fsS "$base_url/balance?user_id=1&limit=2"
+curl -fsS "$BASE_URL/balance?user_id=1&limit=2"
+SH
 ```
 
 Последний ответ содержит баланс 10 и две последние операции, возврат и списание. Чтобы увидеть пополнение на следующей странице, передайте значение `next_cursor` в параметре `cursor`.
@@ -62,14 +78,14 @@ curl -fsS "$base_url/balance?user_id=1&limit=2"
 
 ## Тесты
 
-Для запуска всего набора вместе с отдельным PostgreSQL в Docker выполните `make test`. Для запуска pytest на хосте нужны Python 3.13, Poetry 2 и Docker. Из корня репозитория выполните следующие команды.
+Полный набор запускается командой `make test`. Она создаёт тестовый образ, ждёт готовности отдельного PostgreSQL и запускает pytest внутри сети Docker. Для проверки правок из рабочей копии используйте `make test-local`. Можно выбрать тесты через `PYTEST_ARGS`.
 
 ```sh
-poetry install
-make test-local
+make test
+make test-local PYTEST_ARGS="tests/concurrency -q"
 ```
 
-По умолчанию `make test-local` поднимает тестовый PostgreSQL на порту 5433 и использует базу `credits_test`. Каждый интеграционный, API и конкурентный тест начинает работу с пустыми таблицами и проверяет согласованность журнала после сценария. При переопределении `TEST_DATABASE_URL` укажите отдельную базу для тестов. Модульные тесты можно запустить командой `poetry run pytest tests/unit` без базы.
+Модульные тесты можно запустить на хосте без PostgreSQL командой `poetry run pytest tests/unit` после `poetry install`. Для остальных тестов при запуске pytest напрямую задайте `TEST_DATABASE_URL` для **выделенной тестовой базы**, доступной этому процессу. Тесты очищают таблицы и проверяют цикл миграций.
 
 | Сценарий ТЗ | Тест |
 |---|---|
@@ -79,7 +95,7 @@ make test-local
 | Повторный `complete` | [`tests/api/test_complete.py::test_complete_repeat_same_result_is_noop_and_other_result_returns_409`](tests/api/test_complete.py#L32) |
 | Параллельное списание | [`tests/concurrency/test_parallel_charges.py::test_parallel_charges_never_overdraw`](tests/concurrency/test_parallel_charges.py#L11) |
 
-**Как проверить, что тест на гонку настоящий.** Поднимите тестовый PostgreSQL командой `docker compose --profile test up -d --wait db-test`. Временно уберите `.with_for_update()` из `SqlAlchemyAccountRepository.get_for_update` и запустите `poetry run pytest tests/concurrency/test_parallel_charges.py`. Тест упадёт. Верните блокировку и повторите запуск. Из 20 одновременных запросов при балансе 50 пройдут пять, остальные получат 402.
+**Как проверить, что тест на гонку настоящий.** Временно уберите `.with_for_update()` из `SqlAlchemyAccountRepository.get_for_update` и запустите `make test-local PYTEST_ARGS=tests/concurrency/test_parallel_charges.py`. Тест упадёт. Верните блокировку и повторите запуск. Из 20 одновременных запросов при балансе 50 пройдут пять, остальные получат 402.
 
 ## Архитектура кратко
 

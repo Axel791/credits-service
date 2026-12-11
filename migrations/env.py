@@ -21,7 +21,7 @@ def include_name(name: str | None, type_: str, parent_names: NameFilterParentNam
 def run_migrations(connection: Connection | None = None) -> None:
     context.configure(
         connection=connection,
-        url=Settings().database_url if connection is None else None,
+        url=Settings().database_url.get_secret_value() if connection is None else None,
         target_metadata=target_metadata,
         include_schemas=True,
         include_name=include_name,
@@ -32,7 +32,9 @@ def run_migrations(connection: Connection | None = None) -> None:
 
 
 async def run_online() -> None:
-    engine = create_async_engine(Settings().database_url, poolclass=NullPool)
+    engine = create_async_engine(
+        Settings().database_url.get_secret_value(), poolclass=NullPool, hide_parameters=True
+    )
     try:
         async with engine.connect() as connection:
             await connection.run_sync(run_migrations)

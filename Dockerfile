@@ -23,6 +23,12 @@ COPY tests ./tests
 ENV PATH="/app/.venv/bin:${PATH}"
 CMD ["pytest"]
 
+FROM alpine:3.24 AS smoke
+RUN apk add --no-cache bash curl
+COPY scripts/smoke.sh /usr/local/bin/credits-smoke
+USER nobody
+CMD ["/usr/local/bin/credits-smoke"]
+
 FROM base AS runtime
 RUN groupadd --system app && useradd --system --gid app --uid 10001 --no-create-home app
 COPY --from=builder /app/.venv /app/.venv
@@ -31,5 +37,4 @@ COPY src ./src
 COPY migrations ./migrations
 ENV PATH="/app/.venv/bin:${PATH}"
 USER app
-EXPOSE 8000
-CMD ["gunicorn", "credits_service.main:app", "--worker-class", "uvicorn_worker.UvicornWorker", "--bind", "0.0.0.0:8000", "--access-logfile", "-"]
+CMD ["gunicorn", "credits_service.main:app", "--worker-class", "uvicorn_worker.UvicornWorker", "--access-logfile", "-"]

@@ -12,6 +12,7 @@ import pytest_asyncio
 from asgi_lifespan import LifespanManager
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient, Response
+from pydantic import SecretStr
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
@@ -20,9 +21,7 @@ from credits_service.main import create_app
 from credits_service.shared_kernel.infrastructure.db import create_engine
 
 ROOT = Path(__file__).resolve().parents[1]
-TEST_DATABASE_URL = os.environ.get(
-    "TEST_DATABASE_URL", "postgresql+asyncpg://credits:credits@localhost:5433/credits_test"
-)
+TEST_DATABASE_URL_FILE = Path("/run/secrets/TEST_DATABASE_URL")
 
 
 class TopUpCall(Protocol):
@@ -46,10 +45,24 @@ def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
             item.add_marker(session_loop, append=False)
 
 
+def get_test_database_url() -> SecretStr:
+    value = os.environ.get("TEST_DATABASE_URL")
+    if value is None:
+        try:
+            value = TEST_DATABASE_URL_FILE.read_text(encoding="utf-8").strip()
+        except FileNotFoundError:
+            value = None
+    if not value:
+        raise pytest.UsageError(
+            "Set TEST_DATABASE_URL or mount /run/secrets/TEST_DATABASE_URL to run database tests."
+        )
+    return SecretStr(value)
+
+
 def make_test_settings(**overrides: object) -> Settings:
     return Settings.model_validate(
         {
-            "database_url": TEST_DATABASE_URL,
+            "database_url": get_test_database_url(),
             "db_pool_size": 30,
             "db_max_overflow": 10,
             "db_lock_timeout_ms": 3000,
@@ -63,7 +76,7 @@ def run_alembic(*args: str) -> str:
     result = subprocess.run(  # noqa: S603 -- fixed executable and project-owned migration commands.
         [sys.executable, "-m", "alembic", *args],
         cwd=ROOT,
-        env={**os.environ, "DATABASE_URL": TEST_DATABASE_URL},
+        env={**os.environ, "DATABASE_URL": get_test_database_url().get_secret_value()},
         capture_output=True,
         text=True,
         check=False,
@@ -109,7 +122,7 @@ def make_client(migrated_database: None) -> MakeClient:
 async def db_engine(migrated_database: None) -> AsyncIterator[AsyncEngine]:
     settings = make_test_settings()
     engine = create_engine(
-        url=settings.database_url,
+        url=settings.database_url.get_secret_value(),
         pool_size=settings.db_pool_size,
         max_overflow=settings.db_max_overflow,
         pool_timeout_s=settings.db_pool_timeout_s,

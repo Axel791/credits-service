@@ -1,0 +1,7 @@
+name: credits-service-prod
+
+services:
+  app:
+    restart: unless-stopped
+  db:
+    restart: unless-stopped
