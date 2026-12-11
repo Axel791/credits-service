@@ -21,7 +21,6 @@ from credits_service.main import create_app
 from credits_service.shared_kernel.infrastructure.postgres.db import create_engine
 
 ROOT = Path(__file__).resolve().parents[1]
-TEST_DATABASE_URL_FILE = Path("/run/secrets/TEST_DATABASE_URL")
 
 
 class TopUpCall(Protocol):
@@ -46,16 +45,10 @@ def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
 
 
 def get_test_database_url() -> SecretStr:
+    # Never fall back to DATABASE_URL: the tests truncate tables.
     value = os.environ.get("TEST_DATABASE_URL")
-    if value is None:
-        try:
-            value = TEST_DATABASE_URL_FILE.read_text(encoding="utf-8").strip()
-        except FileNotFoundError:
-            value = None
     if not value:
-        raise pytest.UsageError(
-            "Set TEST_DATABASE_URL or mount /run/secrets/TEST_DATABASE_URL to run database tests."
-        )
+        raise pytest.UsageError("Set TEST_DATABASE_URL to a dedicated database to run DB tests.")
     return SecretStr(value)
 
 

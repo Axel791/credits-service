@@ -1,68 +1,46 @@
-x-runtime: &runtime
+# Local stack: `docker compose up --build` works on a fresh clone. Production adds
+# docker-compose.prod.yml and a real password in .env.prod.
+name: credits-service
+
+x-app: &app
   build:
     context: .
     target: runtime
-  image: ${COMPOSE_PROJECT_NAME}-runtime
+  image: credits-service-runtime
+  environment:
+    DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-credits}:${POSTGRES_PASSWORD:-credits}@db:5432/${POSTGRES_DB:-credits}
+    GENERATION_COST: ${GENERATION_COST:-10}
+    LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    WEB_CONCURRENCY: ${WEB_CONCURRENCY:-2}
 
-x-deployment: &deployment
-  APP_ENV: ${APP_ENV:?}
-  DEPLOYMENT_ENV: prod
-  LOG_LEVEL: ${LOG_LEVEL:?}
-
-x-settings: &settings
-  <<: *deployment
-  DB_POOL_SIZE: ${DB_POOL_SIZE:?}
-  DB_MAX_OVERFLOW: ${DB_MAX_OVERFLOW:?}
-  DB_POOL_TIMEOUT_S: ${DB_POOL_TIMEOUT_S:?}
-  DB_LOCK_TIMEOUT_MS: ${DB_LOCK_TIMEOUT_MS:?}
-  DB_STATEMENT_TIMEOUT_MS: ${DB_STATEMENT_TIMEOUT_MS:?}
-  GENERATION_COST: ${GENERATION_COST:?}
+x-postgres-healthcheck: &postgres-healthcheck
+  test: ["CMD-SHELL", 'pg_isready -q -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"']
+  interval: 2s
+  timeout: 3s
+  retries: 15
 
 services:
   db:
     image: postgres:18-alpine
     environment:
-      <<: *deployment
-      PGPORT: ${POSTGRES_PORT:?}
-      POSTGRES_USER: ${POSTGRES_USER:?}
-      POSTGRES_DB: ${POSTGRES_DB:?}
-      POSTGRES_PASSWORD_FILE: /run/secrets/POSTGRES_PASSWORD
-    entrypoint: ["/bin/sh", "/run/credits-entrypoint", "docker-entrypoint.sh"]
-    configs:
-      - source: deployment_entrypoint
-        target: /run/credits-entrypoint
-    command: ["postgres", "-p", "${POSTGRES_PORT:?}"]
-    secrets:
-      - POSTGRES_PASSWORD
+      POSTGRES_USER: ${POSTGRES_USER:-credits}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-credits}
+      POSTGRES_DB: ${POSTGRES_DB:-credits}
     volumes:
       - pgdata:/var/lib/postgresql
-    healthcheck:
-      test: ["CMD-SHELL", 'pg_isready -q -h 127.0.0.1 -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"']
-      interval: 2s
-      timeout: 3s
-      retries: 15
+    healthcheck: *postgres-healthcheck
 
   migrate:
-    <<: *runtime
-    command: ["python", "scripts/migrate.py"]
-    secrets:
-      - source: MIGRATION_DATABASE_URL
-        target: DATABASE_URL
-      - source: DATABASE_URL
-        target: RUNTIME_DATABASE_URL
-    environment: *settings
+    <<: *app
+    command: ["alembic", "upgrade", "head"]
     depends_on:
       db:
         condition: service_healthy
 
   app:
-    <<: *runtime
-    secrets:
-      - DATABASE_URL
-    environment:
-      <<: *settings
-      APP_PORT: ${APP_PORT:?}
-      WEB_CONCURRENCY: ${WEB_CONCURRENCY:?}
+    <<: *app
+    ports:
+      - "127.0.0.1:${APP_HOST_PORT:-8000}:8000"
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -71,27 +49,45 @@ services:
         - CMD
         - python
         - -c
-        - "import os, urllib.request; urllib.request.urlopen('http://127.0.0.1:' + os.environ['APP_PORT'] + '/health/ready', timeout=2)"
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/ready', timeout=2)"
       interval: 5s
       timeout: 3s
       retries: 10
       start_period: 5s
 
-configs:
-  deployment_entrypoint:
-    file: ./scripts/container_entrypoint.sh
+  db-test:
+    profiles: [test]
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_USER: credits_test
+      POSTGRES_PASSWORD: credits_test
+      POSTGRES_DB: credits_test
+    tmpfs:
+      - /var/lib/postgresql
+    healthcheck: *postgres-healthcheck
 
-networks:
-  default:
-    internal: true
+  tests:
+    profiles: [test]
+    build:
+      context: .
+      target: test
+    environment:
+      TEST_DATABASE_URL: postgresql+asyncpg://credits_test:credits_test@db-test:5432/credits_test
+    depends_on:
+      db-test:
+        condition: service_healthy
+
+  smoke:
+    profiles: [smoke]
+    build:
+      context: .
+      target: smoke
+    environment:
+      BASE_URL: http://app:8000
+      GENERATION_COST: ${GENERATION_COST:-10}
+    depends_on:
+      app:
+        condition: service_healthy
 
 volumes:
   pgdata:
-
-secrets:
-  MIGRATION_DATABASE_URL:
-    environment: MIGRATION_DATABASE_URL
-  DATABASE_URL:
-    environment: DATABASE_URL
-  POSTGRES_PASSWORD:
-    environment: POSTGRES_PASSWORD

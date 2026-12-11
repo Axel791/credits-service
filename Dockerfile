@@ -20,7 +20,6 @@ FROM builder AS test
 RUN poetry install --with dev
 COPY migrations ./migrations
 COPY tests ./tests
-COPY scripts ./scripts
 ENV PATH="/app/.venv/bin:${PATH}"
 CMD ["pytest"]
 
@@ -36,9 +35,9 @@ COPY --from=builder /app/.venv /app/.venv
 COPY pyproject.toml ./
 COPY src ./src
 COPY migrations ./migrations
-COPY scripts/migrate.py ./scripts/migrate.py
-COPY scripts/container_entrypoint.sh /usr/local/bin/credits-entrypoint
 ENV PATH="/app/.venv/bin:${PATH}"
 USER app
-ENTRYPOINT ["/bin/sh", "/usr/local/bin/credits-entrypoint"]
-CMD ["gunicorn", "credits_service.main:app", "--worker-class", "uvicorn_worker.UvicornWorker", "--access-logfile", "-"]
+EXPOSE 8000
+# Gunicorn reads the worker count from WEB_CONCURRENCY.
+CMD ["gunicorn", "credits_service.main:app", "--worker-class", "uvicorn_worker.UvicornWorker", \
+     "--bind", "0.0.0.0:8000", "--access-logfile", "-"]

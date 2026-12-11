@@ -1,7 +1,10 @@
+# Used with: docker compose -f docker-compose.yml -f docker-compose.prod.yml --env-file .env.prod
 name: credits-service-prod
 
 services:
-  app:
-    restart: unless-stopped
   db:
+    restart: unless-stopped
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env.prod}
+  app:
     restart: unless-stopped

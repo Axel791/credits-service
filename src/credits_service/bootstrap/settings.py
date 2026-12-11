@@ -1,23 +1,17 @@
-from pathlib import Path
 from typing import Annotated, Literal
 
-from pydantic import Field, SecretStr, ValidationInfo, field_validator, model_validator
+from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import ArgumentError
 
 from credits_service.shared_kernel.domain.types import PositiveCredits
 
-type AppEnv = Literal["prod", "local"]
-
-_SECRETS_DIR = Path("/run/secrets")
-
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",
-        secrets_dir=_SECRETS_DIR if _SECRETS_DIR.is_dir() else None,
         extra="ignore",
         hide_input_in_errors=True,
     )
@@ -29,7 +23,6 @@ class Settings(BaseSettings):
     db_lock_timeout_ms: Annotated[int, Field(ge=1)] = 3000
     db_statement_timeout_ms: Annotated[int, Field(ge=1)] = 10000
     generation_cost: PositiveCredits = 10
-    app_env: AppEnv = "prod"
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
 
     @model_validator(mode="before")
@@ -52,11 +45,4 @@ class Settings(BaseSettings):
             raise ValueError("DATABASE_URL must be a valid postgresql+asyncpg URL") from None
         if driver != "postgresql+asyncpg":
             raise ValueError("DATABASE_URL must use postgresql+asyncpg")
-        return value
-
-    @field_validator("log_level")
-    @classmethod
-    def validate_log_level(cls, value: str, info: ValidationInfo) -> str:
-        if info.data.get("app_env") == "prod" and value == "DEBUG":
-            raise ValueError("DEBUG logging requires APP_ENV=local")
         return value
