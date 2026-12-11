@@ -6,15 +6,16 @@ x-app: &app
   build:
     context: .
     target: runtime
-  image: credits-service-runtime
   environment:
     DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-credits}:${POSTGRES_PASSWORD:-credits}@db:5432/${POSTGRES_DB:-credits}
     GENERATION_COST: ${GENERATION_COST:-10}
     LOG_LEVEL: ${LOG_LEVEL:-INFO}
     WEB_CONCURRENCY: ${WEB_CONCURRENCY:-2}
 
+# TCP on purpose: during the first initdb the image runs a temporary server on the
+# unix socket only, and a socket check would report it ready too early.
 x-postgres-healthcheck: &postgres-healthcheck
-  test: ["CMD-SHELL", 'pg_isready -q -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"']
+  test: ["CMD-SHELL", 'pg_isready -q -h 127.0.0.1 -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"']
   interval: 2s
   timeout: 3s
   retries: 15
