@@ -1,0 +1,14 @@
+.git
+.github
+.venv
+**/__pycache__
+.mypy_cache
+.ruff_cache
+.pytest_cache
+.import_linter_cache
+.env
+.env.*
+docs
+AGENTS.md
+tech_analysis.html
+*.log

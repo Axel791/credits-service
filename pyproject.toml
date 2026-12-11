@@ -1,0 +1,130 @@
+[project]
+name = "credits-service"
+version = "0.1.0"
+description = "Credits and generations service"
+readme = "README.md"
+requires-python = ">=3.13,<3.14"
+dependencies = [
+    "fastapi>=0.120,<1",
+    "sqlalchemy[asyncio]>=2.1,<2.2",
+    "asyncpg>=0.30",
+    "alembic>=1.16",
+    "pydantic>=2.11,<3",
+    "pydantic-settings>=2.10,<3",
+    "gunicorn>=23",
+    "uvicorn[standard]>=0.34",
+    "uvicorn-worker>=0.3",
+]
+
+[tool.poetry]
+packages = [{ include = "credits_service", from = "src" }]
+
+[tool.poetry.group.dev.dependencies]
+pytest = ">=8.3"
+pytest-asyncio = ">=1.0"
+httpx = ">=0.28"
+asgi-lifespan = ">=2.1"
+ruff = "*"
+mypy = "*"
+import-linter = ">=2.3"
+
+[build-system]
+requires = ["poetry-core>=2.0,<3"]
+build-backend = "poetry.core.masonry.api"
+
+[tool.alembic]
+script_location = "%(here)s/migrations"
+
+[tool.ruff]
+line-length = 100
+target-version = "py313"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "W", "F", "I", "B", "UP", "SIM", "C4", "RUF", "ASYNC", "S", "N", "PT", "TID", "BLE", "T20", "PL"]
+ignore = [
+    "PLR0913",  # handlers receive their dependencies as keyword-only arguments
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101", "PLR2004", "S105", "S106"]
+"migrations/versions/*" = ["N999"]  # revision files start with a number
+
+[tool.ruff.lint.flake8-tidy-imports]
+ban-relative-imports = "all"
+
+[tool.ruff.lint.isort]
+known-first-party = ["credits_service", "tests"]
+
+[tool.mypy]
+python_version = "3.13"
+strict = true
+plugins = ["pydantic.mypy"]
+files = ["src", "tests", "migrations"]
+
+[[tool.mypy.overrides]]
+module = ["asyncpg.*", "asgi_lifespan.*"]
+ignore_missing_imports = true
+
+[tool.pydantic-mypy]
+init_forbid_extra = true
+init_typed = true
+warn_required_dynamic_aliases = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra --strict-markers --strict-config"
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "session"
+
+[tool.importlinter]
+root_package = "credits_service"
+include_external_packages = true
+
+[[tool.importlinter.contracts]]
+name = "Layers inside modules and shared kernel"
+type = "layers"
+containers = [
+    "credits_service.modules.billing",
+    "credits_service.modules.generations",
+    "credits_service.shared_kernel",
+]
+layers = ["presentation", "infrastructure", "application", "domain"]
+
+[[tool.importlinter.contracts]]
+name = "Domain and application do not depend on frameworks"
+type = "forbidden"
+source_modules = [
+    "credits_service.shared_kernel.domain",
+    "credits_service.shared_kernel.application",
+    "credits_service.modules.billing.domain",
+    "credits_service.modules.billing.application",
+    "credits_service.modules.generations.domain",
+    "credits_service.modules.generations.application",
+]
+forbidden_modules = ["fastapi", "starlette", "sqlalchemy", "asyncpg", "alembic"]
+
+[[tool.importlinter.contracts]]
+name = "billing does not know about generations"
+type = "forbidden"
+source_modules = ["credits_service.modules.billing"]
+forbidden_modules = ["credits_service.modules.generations"]
+
+[[tool.importlinter.contracts]]
+name = "generations uses billing only through contracts"
+type = "forbidden"
+source_modules = ["credits_service.modules.generations"]
+forbidden_modules = [
+    "credits_service.modules.billing.domain",
+    "credits_service.modules.billing.application",
+    "credits_service.modules.billing.infrastructure",
+    "credits_service.modules.billing.presentation",
+]
+# contracts.py re-exports from billing internals, so indirect imports are expected
+allow_indirect_imports = true
+
+[[tool.importlinter.contracts]]
+name = "Shared kernel does not depend on modules"
+type = "forbidden"
+source_modules = ["credits_service.shared_kernel"]
+forbidden_modules = ["credits_service.modules", "credits_service.bootstrap", "credits_service.main"]
