@@ -1,0 +1,13 @@
+from typing import Protocol
+
+from credits_service.modules.billing.domain.models import Account, LedgerEntry, OperationKind
+
+
+class AccountRepository(Protocol):
+    async def get_for_update(self, user_id: int) -> Account | None: ...
+    async def get_or_create_for_update(self, user_id: int) -> Account: ...
+    async def save(self, account: Account) -> list[LedgerEntry]: ...
+
+
+class LedgerRepository(Protocol):
+    async def find(self, kind: OperationKind, reference: str) -> LedgerEntry | None: ...

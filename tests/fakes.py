@@ -1,0 +1,86 @@
+from datetime import datetime
+from types import TracebackType
+from typing import Self
+
+from credits_service.modules.billing.domain.errors import DuplicateLedgerEntry
+from credits_service.modules.billing.domain.models import (
+    Account,
+    LedgerEntry,
+    LedgerEntryDraft,
+    OperationKind,
+)
+
+
+class FixedClock:
+    def __init__(self, at: datetime) -> None:
+        self.at = at
+
+    def now(self) -> datetime:
+        return self.at
+
+
+class FakeUnitOfWork:
+    def __init__(self) -> None:
+        self.commits = 0
+        self.rollbacks = 0
+        self._committed = False
+
+    async def __aenter__(self) -> Self:
+        self._committed = False
+        return self
+
+    async def __aexit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        tb: TracebackType | None,
+    ) -> None:
+        if exc_type is not None or not self._committed:
+            await self.rollback()
+
+    async def commit(self) -> None:
+        self.commits += 1
+        self._committed = True
+
+    async def rollback(self) -> None:
+        self.rollbacks += 1
+
+
+class InMemoryLedgerRepository:
+    def __init__(self) -> None:
+        self.entries: dict[tuple[OperationKind, str], LedgerEntry] = {}
+        # Hide committed winners during selected lookups to simulate a concurrent insert.
+        self.missed_lookups = 0
+
+    async def find(self, kind: OperationKind, reference: str) -> LedgerEntry | None:
+        if self.missed_lookups > 0:
+            self.missed_lookups -= 1
+            return None
+        return self.entries.get((kind, reference))
+
+    def append(self, draft: LedgerEntryDraft) -> LedgerEntry:
+        key = draft.kind, draft.reference
+        if key in self.entries:
+            raise DuplicateLedgerEntry(kind=draft.kind, reference=draft.reference)
+        entry = LedgerEntry(id=len(self.entries) + 1, **draft.model_dump())
+        self.entries[key] = entry
+        return entry
+
+
+class InMemoryAccountRepository:
+    def __init__(self, ledger: InMemoryLedgerRepository) -> None:
+        self.ledger = ledger
+        self.balances: dict[int, int] = {}
+
+    async def get_for_update(self, user_id: int) -> Account | None:
+        if user_id not in self.balances:
+            return None
+        return Account(user_id=user_id, balance=self.balances[user_id])
+
+    async def get_or_create_for_update(self, user_id: int) -> Account:
+        return Account(user_id=user_id, balance=self.balances.get(user_id, 0))
+
+    async def save(self, account: Account) -> list[LedgerEntry]:
+        entries = [self.ledger.append(draft) for draft in account.pull_pending_entries()]
+        self.balances[account.user_id] = account.balance
+        return entries
