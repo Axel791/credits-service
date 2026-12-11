@@ -40,10 +40,10 @@ async def test_openapi_advertises_problem_details(client: AsyncClient) -> None:
     document = (await client.get("/openapi.json")).json()
     assert "ProblemOut" in document["components"]["schemas"]
     for path, method, statuses in [
-        ("/topup", "post", (409, 422, 503)),
-        ("/balance", "get", (422, 503)),
-        ("/generations", "post", (402, 422, 503)),
-        ("/generations/{generation_id}/complete", "post", (404, 409, 422, 503)),
+        ("/v1/topup", "post", (409, 422, 503)),
+        ("/v1/balance", "get", (422, 503)),
+        ("/v1/generations", "post", (402, 422, 503)),
+        ("/v1/generations/{generation_id}/complete", "post", (404, 409, 422, 503)),
     ]:
         responses = document["paths"][path][method]["responses"]
         for status in statuses:

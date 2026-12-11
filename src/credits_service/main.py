@@ -22,6 +22,8 @@ from credits_service.shared_kernel.infrastructure.postgres.db import (
 from credits_service.shared_kernel.presentation.http.errors import register_exception_handlers
 from credits_service.shared_kernel.presentation.http.health import build_health_router
 
+API_V1_PREFIX = "/v1"
+
 
 class _ProblemDetailsApp(FastAPI):
     def openapi(self) -> dict[str, Any]:
@@ -68,8 +70,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             )
     register_exception_handlers(app, status_by_code=status_by_code)
     app.include_router(build_health_router(get_session))
-    app.include_router(billing_router)
-    app.include_router(generations_router)
+    for router in (billing_router, generations_router):
+        app.include_router(router, prefix=API_V1_PREFIX)
+        # The task names unversioned paths, so they stay as undocumented aliases of v1.
+        app.include_router(router, include_in_schema=False)
     return app
 
 

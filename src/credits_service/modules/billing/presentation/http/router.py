@@ -32,9 +32,7 @@ router = APIRouter(
 )
 
 
-@router.post(
-    "/topup", status_code=200, response_model=TopUpOut, responses={409: {"model": ProblemOut}}
-)
+@router.post("/topup", status_code=200, responses={409: {"model": ProblemOut}})
 async def top_up(
     payload: TopUpIn,
     response: Response,
@@ -48,7 +46,7 @@ async def top_up(
     return TopUpOut.from_entry(result.entry)
 
 
-@router.get("/balance", response_model=BalanceOut)
+@router.get("/balance")
 async def get_balance(
     handler: Annotated[GetBalanceHandler, Depends(get_balance_handler)],
     user_id: Annotated[int, Query(gt=0, le=MAX_BIGINT)],

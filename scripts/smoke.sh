@@ -50,7 +50,7 @@ request() {
     fi
     local status
     status=$(curl -sS --max-time 15 -D "$headers" -o "$body" -w '%{http_code}' \
-        "${args[@]}" "$base_url$path") || fail "HTTP request failed"
+        "${args[@]}" "$base_url/v1$path") || fail "HTTP request failed"
     [[ "$status" == "$expected" ]] || fail "expected HTTP $expected, got $status"
 }
 

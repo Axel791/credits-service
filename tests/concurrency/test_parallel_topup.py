@@ -32,7 +32,7 @@ async def _release_after_two_inserts_are_waiting(gate: AsyncConnection) -> None:
     try:
         async with asyncio.timeout(10):
             # PostgreSQL exposes lock waiters through pg_locks, without a notification event.
-            while (await gate.execute(waiting_inserts)).scalar_one() < 2:  # noqa: ASYNC110
+            while (await gate.execute(waiting_inserts)).scalar_one() < 2:  # noqa: ASYNC110 -- polling pg_locks is the only signal
                 await asyncio.sleep(0.01)
     finally:
         await gate.rollback()

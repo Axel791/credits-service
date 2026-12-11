@@ -51,9 +51,7 @@ router = APIRouter(
 )
 
 
-@router.post(
-    "", status_code=201, response_model=GenerationOut, responses={402: {"model": ProblemOut}}
-)
+@router.post("", status_code=201, responses={402: {"model": ProblemOut}})
 async def create_generation(
     payload: CreateGenerationIn,
     handler: Annotated[CreateGenerationHandler, Depends(get_create_generation_handler)],
@@ -65,7 +63,6 @@ async def create_generation(
 @router.post(
     "/{generation_id}/complete",
     status_code=200,
-    response_model=GenerationOut,
     responses={404: {"model": ProblemOut}, 409: {"model": ProblemOut}},
 )
 async def complete_generation(
