@@ -7,6 +7,8 @@ from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from credits_service.shared_kernel.presentation.errors import problem_response
+
 
 def build_health_router(
     session_dependency: Callable[[Request], AsyncIterator[AsyncSession]],
@@ -24,16 +26,8 @@ def build_health_router(
         try:
             await session.execute(text("SELECT 1"))
         except (OSError, SQLAlchemyError):
-            return JSONResponse(
-                status_code=503,
-                media_type="application/problem+json",
-                content={
-                    "type": "/problems/database-unavailable",
-                    "title": "Database unavailable",
-                    "status": 503,
-                    "detail": "Database unavailable",
-                    "code": "DATABASE_UNAVAILABLE",
-                },
+            return problem_response(
+                status=503, code="DATABASE_UNAVAILABLE", detail="Database unavailable"
             )
         return {"status": "ok"}
 
