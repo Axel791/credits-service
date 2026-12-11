@@ -1,6 +1,7 @@
 from datetime import datetime
 from types import TracebackType
 from typing import Self
+from uuid import UUID
 
 from credits_service.modules.billing.domain.errors import DuplicateLedgerEntry
 from credits_service.modules.billing.domain.models import (
@@ -9,6 +10,7 @@ from credits_service.modules.billing.domain.models import (
     LedgerEntryDraft,
     OperationKind,
 )
+from credits_service.modules.generations.domain.models import Generation
 
 
 class FixedClock:
@@ -84,3 +86,20 @@ class InMemoryAccountRepository:
         entries = [self.ledger.append(draft) for draft in account.pull_pending_entries()]
         self.balances[account.user_id] = account.balance
         return entries
+
+
+class InMemoryGenerationRepository:
+    def __init__(self) -> None:
+        self.generations: dict[UUID, Generation] = {}
+        self.saves = 0
+
+    async def add(self, generation: Generation) -> None:
+        self.generations[generation.id] = generation.model_copy(deep=True)
+
+    async def get_for_update(self, generation_id: UUID) -> Generation | None:
+        generation = self.generations.get(generation_id)
+        return generation.model_copy(deep=True) if generation is not None else None
+
+    async def save(self, generation: Generation) -> None:
+        self.generations[generation.id] = generation.model_copy(deep=True)
+        self.saves += 1
