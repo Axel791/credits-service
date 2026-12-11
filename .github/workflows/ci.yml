@@ -1,0 +1,52 @@
+name: CI
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - run: pipx install --force --python "$(command -v python)" poetry==2.4.1
+      - run: poetry install
+      - run: poetry check --lock
+      - run: make lint
+
+  test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_USER: credits
+          POSTGRES_PASSWORD: credits
+          POSTGRES_DB: credits_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U credits -d credits_test"
+          --health-interval 2s
+          --health-timeout 3s
+          --health-retries 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - run: pipx install --force --python "$(command -v python)" poetry==2.4.1
+      - run: poetry install
+      - run: poetry run pytest
+        env:
+          TEST_DATABASE_URL: postgresql+asyncpg://credits:credits@localhost:5432/credits_test
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: docker build --target runtime .
+      - run: docker build --target test .
