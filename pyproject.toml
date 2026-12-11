@@ -128,3 +128,15 @@ name = "Shared kernel does not depend on modules"
 type = "forbidden"
 source_modules = ["credits_service.shared_kernel"]
 forbidden_modules = ["credits_service.modules", "credits_service.bootstrap", "credits_service.main"]
+
+[[tool.importlinter.contracts]]
+name = "Only module dependency builders import infrastructure from presentation"
+type = "forbidden"
+source_modules = ["credits_service.modules.*.presentation"]
+forbidden_modules = [
+    "credits_service.modules.*.infrastructure",
+    "credits_service.shared_kernel.infrastructure",
+]
+# Routers invoke dependencies that assemble concrete repositories.
+allow_indirect_imports = true
+ignore_imports = ["credits_service.modules.*.presentation.dependencies -> credits_service.**"]

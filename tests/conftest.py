@@ -14,7 +14,7 @@ from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient, Response
 from pydantic import SecretStr
 from sqlalchemy import text
-from sqlalchemy.ext.asyncio import AsyncEngine
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from credits_service.bootstrap.settings import Settings
 from credits_service.main import create_app
@@ -136,7 +136,8 @@ async def db_engine(migrated_database: None) -> AsyncIterator[AsyncEngine]:
 
 
 _TRUNCATE = text(
-    "TRUNCATE billing.ledger_entries, billing.accounts, generations.generations "
+    "TRUNCATE billing.refund_reservations, billing.ledger_entries, billing.accounts, "
+    "generations.generations "
     "RESTART IDENTITY CASCADE"
 )
 _BALANCE_MISMATCH = text("""
@@ -146,7 +147,16 @@ _BALANCE_MISMATCH = text("""
     GROUP BY a.user_id, a.balance HAVING a.balance <> COALESCE(SUM(e.amount), 0)
 """)
 
-
+_LEDGER_BALANCE_MISMATCH = text("""
+    SELECT id, user_id, balance_after, expected_balance FROM (
+        SELECT id, user_id, balance_after,
+               SUM(amount) OVER (
+                   PARTITION BY user_id ORDER BY id ROWS UNBOUNDED PRECEDING
+               ) AS expected_balance
+        FROM billing.ledger_entries
+    ) history
+    WHERE balance_after <> expected_balance
+""")
 _GENERATION_MISMATCH = text("""
     SELECT g.id, g.status FROM generations.generations g
     LEFT JOIN billing.ledger_entries c ON c.kind = 'charge' AND c.reference = g.id::text
@@ -157,14 +167,59 @@ _GENERATION_MISMATCH = text("""
 """)
 
 
-async def isolated_database(db_engine: AsyncEngine) -> AsyncIterator[None]:
+_ORPHAN_GENERATION_OPERATION = text("""
+    SELECT entry.id, entry.kind, entry.reference
+    FROM billing.ledger_entries entry
+    WHERE entry.kind IN ('charge', 'refund') AND NOT EXISTS (
+        SELECT 1 FROM generations.generations g
+        WHERE g.id::text = entry.reference AND g.user_id = entry.user_id
+    )
+""")
+
+_RESERVATION_MISMATCH = text("""
+    WITH expected AS (
+        SELECT charge.id AS charge_id, g.user_id
+        FROM generations.generations g
+        JOIN billing.ledger_entries charge
+          ON charge.kind = 'charge' AND charge.reference = g.id::text
+        WHERE g.status = 'pending'
+    )
+    SELECT charge_id, expected.user_id AS expected_owner, actual.user_id AS actual_owner
+    FROM expected FULL JOIN billing.refund_reservations actual USING (charge_id)
+    WHERE expected.user_id IS DISTINCT FROM actual.user_id
+""")
+
+
+@pytest.fixture
+def require_generation_references() -> bool:
+    return True
+
+
+async def assert_database_invariants(
+    connection: AsyncConnection, *, require_generation_references: bool
+) -> None:
+    assert (await connection.execute(_BALANCE_MISMATCH)).all() == []
+    assert (await connection.execute(_GENERATION_MISMATCH)).all() == []
+    balances = (await connection.execute(_LEDGER_BALANCE_MISMATCH)).all()
+    assert not balances, f"Ledger running balance mismatch: {balances}"
+    if require_generation_references:
+        orphans = (await connection.execute(_ORPHAN_GENERATION_OPERATION)).all()
+        assert not orphans, f"Ledger operation without generation: {orphans}"
+        reservations = (await connection.execute(_RESERVATION_MISMATCH)).all()
+        assert not reservations, f"Pending generation reservation mismatch: {reservations}"
+
+
+async def isolated_database(
+    db_engine: AsyncEngine, require_generation_references: bool
+) -> AsyncIterator[None]:
     async with db_engine.begin() as connection:
         await connection.execute(_TRUNCATE)
     try:
         yield
         async with db_engine.connect() as connection:
-            assert (await connection.execute(_BALANCE_MISMATCH)).all() == []
-            assert (await connection.execute(_GENERATION_MISMATCH)).all() == []
+            await assert_database_invariants(
+                connection, require_generation_references=require_generation_references
+            )
     finally:
         async with db_engine.begin() as connection:
             await connection.execute(_TRUNCATE)
