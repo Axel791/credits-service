@@ -6,6 +6,8 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import ArgumentError
 
+from credits_service.shared_kernel.domain.types import PositiveCredits
+
 type AppEnv = Literal["prod", "local"]
 
 _SECRETS_DIR = Path("/run/secrets")
@@ -26,7 +28,7 @@ class Settings(BaseSettings):
     db_pool_timeout_s: Annotated[int, Field(ge=1)] = 5
     db_lock_timeout_ms: Annotated[int, Field(ge=1)] = 3000
     db_statement_timeout_ms: Annotated[int, Field(ge=1)] = 10000
-    generation_cost: Annotated[int, Field(gt=0)] = 10
+    generation_cost: PositiveCredits = 10
     app_env: AppEnv = "prod"
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
 
@@ -34,9 +36,12 @@ class Settings(BaseSettings):
     @classmethod
     def protect_validation_input(cls, data: object) -> object:
         # Pydantic's structured validation errors retain the original field input.
-        if isinstance(data, dict) and isinstance(url := data.get("database_url"), str):
-            return {**data, "database_url": SecretStr(url)}
-        return data
+        if not isinstance(data, dict):
+            return data
+        fields = {key: value for key, value in data.items() if key in cls.model_fields}
+        if isinstance(url := fields.get("database_url"), str):
+            fields["database_url"] = SecretStr(url)
+        return fields
 
     @field_validator("database_url")
     @classmethod

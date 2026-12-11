@@ -7,6 +7,7 @@ from pydantic import ValidationError
 from sqlalchemy import URL
 
 from credits_service.bootstrap.settings import Settings
+from credits_service.shared_kernel.domain.types import MAX_BIGINT
 from credits_service.shared_kernel.infrastructure.db import create_engine
 
 
@@ -102,3 +103,25 @@ async def test_sql_engine_hides_bind_parameters() -> None:
         assert "driver-canary" not in str(engine.url)
     finally:
         await engine.dispose()
+
+
+def test_missing_url_masks_other_dotenv_secrets(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    monkeypatch.chdir(tmp_path)
+    marker = "unrelated-secret-canary"
+    (tmp_path / ".env").write_text(f"POSTGRES_PASSWORD={marker}\nTEST_DATABASE_URL={marker}\n")
+    with pytest.raises(ValidationError) as error:
+        Settings()
+    assert marker not in error.value.json()
+    assert marker not in repr(error.value.errors())
+
+
+def test_generation_cost_has_same_range_as_the_database(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DATABASE_URL", _sample_url("price-canary"))
+    monkeypatch.setenv("GENERATION_COST", str(MAX_BIGINT))
+    assert Settings().generation_cost == MAX_BIGINT
+    monkeypatch.setenv("GENERATION_COST", str(MAX_BIGINT + 1))
+    with pytest.raises(ValidationError, match="generation_cost"):
+        Settings()
