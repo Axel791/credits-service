@@ -27,8 +27,11 @@ async def test_topup_rejects_invalid_body(
     await assert_invalid_body(client, db_engine, "/topup", json.dumps(payload).encode())
 
 
-async def test_topup_rejects_malformed_json(client: AsyncClient, db_engine: AsyncEngine) -> None:
-    await assert_invalid_body(client, db_engine, "/topup", b"{broken")
+@pytest.mark.parametrize("content", [b"{broken", b'{"payment_id":"\xff"}'])
+async def test_topup_rejects_malformed_json(
+    client: AsyncClient, db_engine: AsyncEngine, content: bytes
+) -> None:
+    await assert_invalid_body(client, db_engine, "/topup", content)
 
 
 @pytest.mark.parametrize(

@@ -3,6 +3,7 @@ import logging
 from collections.abc import Mapping
 
 from fastapi import FastAPI, Request
+from fastapi import status as http_status
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from sqlalchemy.exc import DBAPIError
@@ -51,6 +52,12 @@ def _internal_error(exc: Exception) -> JSONResponse:
     return problem_response(status=500, code="INTERNAL_ERROR", detail="Internal server error")
 
 
+def _invalid_request(errors: list[ValidationIssueOut]) -> JSONResponse:
+    return problem_response(
+        status=422, code="VALIDATION_ERROR", detail="Request validation failed", errors=errors
+    )
+
+
 def _temporarily_busy() -> JSONResponse:
     return problem_response(
         status=503,
@@ -70,15 +77,20 @@ def register_exception_handlers(app: FastAPI, status_by_code: Mapping[str, int])
 
     @app.exception_handler(RequestValidationError)
     async def validation_error(_request: Request, exc: RequestValidationError) -> JSONResponse:
-        return problem_response(
-            status=422,
-            code="VALIDATION_ERROR",
-            detail="Request validation failed",
-            errors=[ValidationIssueOut.model_validate(issue) for issue in exc.errors()],
+        return _invalid_request(
+            [ValidationIssueOut.model_validate(issue) for issue in exc.errors()]
         )
 
     @app.exception_handler(HTTPException)
     async def http_error(_request: Request, exc: HTTPException) -> JSONResponse:
+        # FastAPI wraps decoder failures such as invalid UTF-8 before model validation runs.
+        if (
+            exc.status_code == http_status.HTTP_400_BAD_REQUEST
+            and exc.detail == "There was an error parsing the body"
+            and isinstance(exc.__cause__, ValueError)
+        ):
+            issue = ValidationIssueOut(loc=["body"], msg="Invalid JSON body", type="json_invalid")
+            return _invalid_request([issue])
         return problem_response(
             status=exc.status_code,
             code=f"HTTP_{exc.status_code}",
