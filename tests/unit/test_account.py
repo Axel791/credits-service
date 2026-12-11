@@ -4,6 +4,7 @@ import pytest
 from pydantic import ValidationError
 
 from credits_service.modules.billing.domain.errors import (
+    BalanceLimitExceeded,
     InsufficientCredits,
     InvalidAmount,
     InvalidRefund,
@@ -13,6 +14,7 @@ from credits_service.modules.billing.domain.models import (
     LedgerEntry,
     LedgerEntryDraft,
     OperationKind,
+    validate_refund_capacity,
 )
 from credits_service.shared_kernel.domain.types import MAX_BIGINT
 
@@ -142,15 +144,18 @@ def test_pull_pending_entries_drains_entries_in_operation_order() -> None:
     ],
 )
 def test_invalid_ledger_entry_sign_is_rejected(kind: OperationKind, amount: int) -> None:
+    data = {
+        "user_id": 1,
+        "kind": kind,
+        "amount": amount,
+        "balance_after": 10,
+        "reference": "entry",
+        "created_at": NOW,
+    }
     with pytest.raises(ValidationError):
-        LedgerEntryDraft(
-            user_id=1,
-            kind=kind,
-            amount=amount,
-            balance_after=10,
-            reference="entry",
-            created_at=NOW,
-        )
+        LedgerEntryDraft.model_validate(data)
+    with pytest.raises(ValidationError):
+        LedgerEntry.model_validate({"id": 1, **data})
 
 
 @pytest.mark.parametrize("reference", ["", "x" * 129])
@@ -169,10 +174,54 @@ def test_invalid_reference_preserves_balance_and_earlier_draft(reference: str) -
 def test_bigint_overflow_preserves_balance_and_earlier_draft() -> None:
     account = Account(user_id=1, balance=MAX_BIGINT - 1)
     previous = account.top_up(payment_id="last-credit", amount=1, now=NOW)
-    with pytest.raises(ValidationError):
+    with pytest.raises(BalanceLimitExceeded, match="balance") as caught:
         account.top_up(payment_id="too-large", amount=1, now=NOW)
+    assert caught.value.code == "BALANCE_LIMIT_EXCEEDED"
+    assert (caught.value.balance, caught.value.amount) == (MAX_BIGINT, 1)
     assert account.balance == MAX_BIGINT
-    with pytest.raises(ValidationError):
+    with pytest.raises(BalanceLimitExceeded, match="balance"):
         account.refund(charge=saved_entry(user_id=1, kind=OperationKind.CHARGE, amount=-1), now=NOW)
     assert account.balance == MAX_BIGINT
     assert account.pull_pending_entries() == [previous]
+
+
+@pytest.mark.parametrize(("field", "replacement"), [("balance", 99), ("user_id", 7)])
+def test_account_fields_can_only_change_through_operations(field: str, replacement: int) -> None:
+    account = Account.model_validate({"user_id": 1, "balance": 2})
+    accounts = {account: "original"}
+    with pytest.raises(ValidationError):
+        setattr(account, field, replacement)
+    assert accounts[account] == "original"
+    assert account.model_dump() == {"user_id": 1, "balance": 2}
+    assert not account.pull_pending_entries()
+
+
+def test_stored_ledger_entry_is_immutable_and_uses_identity() -> None:
+    charge = saved_entry(user_id=1, kind=OperationKind.CHARGE, amount=-1)
+    attributes = charge.model_dump()
+    loaded = LedgerEntry.model_validate({**attributes, "amount": -2})
+    assert loaded == charge
+    assert hash(loaded) == hash(charge)
+    lookup = {charge: "original"}
+    for field, replacement in (("id", 23), ("amount", -2), ("kind", OperationKind.REFUND)):
+        with pytest.raises(ValidationError):
+            setattr(charge, field, replacement)
+    assert lookup[charge] == "original"
+    assert charge.model_dump() == attributes
+
+
+def test_capacity_check_preserves_room_for_all_pending_refunds() -> None:
+    pending_refunds = 20
+    validate_refund_capacity(balance=MAX_BIGINT - 26, amount=6, reserved_refunds=pending_refunds)
+    with pytest.raises(BalanceLimitExceeded) as caught:
+        validate_refund_capacity(
+            balance=MAX_BIGINT - 26, amount=7, reserved_refunds=pending_refunds
+        )
+    assert caught.value.reserved_refunds == pending_refunds
+    assert caught.value.balance == MAX_BIGINT - 26
+    assert caught.value.amount == 7
+
+
+def test_capacity_check_rejects_negative_refund_reserve() -> None:
+    with pytest.raises(ValueError, match="negative"):
+        validate_refund_capacity(balance=3, amount=5, reserved_refunds=-1)

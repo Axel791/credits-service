@@ -49,19 +49,22 @@ async def _apply_two_topups(session: AsyncSession) -> None:
         await uow.commit()
 
 
+@pytest.mark.parametrize("ok", [False, True], ids=["refund", "settlement"])
 async def test_failed_generation_write_rolls_back_charge_and_refund(
-    client: AsyncClient, db_engine: AsyncEngine, top_up: TopUpCall
+    client: AsyncClient, db_engine: AsyncEngine, top_up: TopUpCall, ok: bool
 ) -> None:
     await top_up(42, 10)
     initial = await client.get("/balance", params={"user_id": 42})
     assert initial.status_code == 200
+
+    reservations = text("SELECT charge_id, user_id FROM billing.refund_reservations")
 
     # Introduce a real database failure at the last write of each multi-module operation.
     async with db_engine.begin() as connection:
         await connection.execute(
             text("""
             ALTER TABLE generations.generations ADD CONSTRAINT test_reject_write
-            CHECK (prompt IS DISTINCT FROM 'reject' AND status <> 'failed')
+            CHECK (prompt IS DISTINCT FROM 'reject' AND status = 'pending')
         """)
         )
     try:
@@ -70,14 +73,17 @@ async def test_failed_generation_write_rolls_back_charge_and_refund(
         assert create_error.json()["code"] == "INTERNAL_ERROR"
         assert (await client.get("/balance", params={"user_id": 42})).json() == initial.json()
 
+        async with db_engine.connect() as connection:
+            assert (await connection.execute(reservations)).all() == []
+
         created = await client.post("/generations", json={"user_id": 42})
         assert created.status_code == 201
         pending = created.json()
         charged = (await client.get("/balance", params={"user_id": 42})).json()
         assert charged["balance"] == 0
-        complete_error = await client.post(
-            f"/generations/{pending['id']}/complete", json={"ok": False}
-        )
+        charge_id = charged["operations"][0]["id"]
+        path = f"/generations/{pending['id']}/complete"
+        complete_error = await client.post(path, json={"ok": ok})
         assert complete_error.status_code == 500
         assert complete_error.json()["code"] == "INTERNAL_ERROR"
         assert (await client.get("/balance", params={"user_id": 42})).json() == charged
@@ -86,13 +92,19 @@ async def test_failed_generation_write_rolls_back_charge_and_refund(
                 text("SELECT status, completed_at FROM generations.generations")
             )
             assert rows.all() == [("pending", None)]
+            assert (await connection.execute(reservations)).all() == [(charge_id, 42)]
     finally:
         async with db_engine.begin() as connection:
             await connection.execute(
                 text("ALTER TABLE generations.generations DROP CONSTRAINT test_reject_write")
             )
 
-    retry = await client.post(f"/generations/{pending['id']}/complete", json={"ok": False})
+    retry = await client.post(path, json={"ok": ok})
     assert retry.status_code == 200
-    assert retry.json()["status"] == "failed"
-    assert (await client.get("/balance", params={"user_id": 42})).json()["balance"] == 10
+    assert "Idempotent-Replayed" not in retry.headers
+    assert retry.json()["status"] == ("done" if ok else "failed")
+    assert (await client.get("/balance", params={"user_id": 42})).json()["balance"] == (
+        0 if ok else 10
+    )
+    async with db_engine.connect() as connection:
+        assert (await connection.execute(reservations)).all() == []

@@ -40,7 +40,9 @@ class TopUpHandler:
                 raise PaymentIdConflict(payment_id=command.payment_id)
 
             account.top_up(
-                payment_id=command.payment_id, amount=command.amount, now=self._clock.now()
+                payment_id=command.payment_id,
+                amount=command.amount,
+                now=self._clock.now(),
             )
             (entry,) = await self._accounts.save(account)
             await self._uow.commit()

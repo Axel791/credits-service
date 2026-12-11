@@ -71,3 +71,37 @@ async def test_refund_returns_original_amount_exactly_once() -> None:
     assert replay == RefundResult(status=RefundStatus.ALREADY_REFUNDED, amount=0)
     assert scenario.accounts.balances == {1: 31}
     assert len(scenario.ledger.entries) == 2
+
+
+async def test_charges_reserve_individually_until_refund_or_settlement() -> None:
+    scenario = BillingScenario()
+    scenario.accounts.balances.update({1: 31, 2: 17})
+    await scenario.facade.charge(user_id=1, amount=13, reference="g1")
+    await scenario.facade.charge(user_id=1, amount=7, reference="g2")
+    await scenario.facade.charge(user_id=2, amount=5, reference="g3")
+    assert await scenario.ledger.reserved_refunds(1) == 20
+    assert await scenario.ledger.reserved_refunds(2) == 5
+    assert not await scenario.facade.settle(user_id=2, reference="g1")
+    assert await scenario.facade.settle(user_id=1, reference="g1")
+    assert not await scenario.facade.settle(user_id=1, reference="g1")
+    assert await scenario.ledger.reserved_refunds(1) == 7
+    closed = await scenario.facade.refund(user_id=1, reference="g1")
+    assert closed.status is RefundStatus.NOTHING_TO_REFUND
+    refunded = await scenario.facade.refund(user_id=1, reference="g2")
+    assert refunded == RefundResult(status=RefundStatus.REFUNDED, amount=7)
+    assert await scenario.ledger.reserved_refunds(1) == 0
+    assert await scenario.ledger.reserved_refunds(2) == 5
+    assert scenario.accounts.balances == {1: 18, 2: 12}
+
+
+async def test_existing_reference_with_different_user_or_amount_conflicts() -> None:
+    scenario = BillingScenario()
+    scenario.accounts.balances.update({1: 31, 2: 17})
+    await scenario.facade.charge(user_id=1, amount=13, reference="g1")
+    for user_id, amount in [(1, 14), (2, 13)]:
+        result = await scenario.facade.charge(user_id=user_id, amount=amount, reference="g1")
+        assert result.status is ChargeStatus.REFERENCE_CONFLICT
+    assert scenario.accounts.balances == {1: 18, 2: 17}
+    assert await scenario.ledger.reserved_refunds(1) == 13
+    assert await scenario.ledger.reserved_refunds(2) == 0
+    assert len(scenario.ledger.entries) == 1

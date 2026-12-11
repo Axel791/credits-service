@@ -1,11 +1,23 @@
-from sqlalchemy import func, insert, select, update
+from sqlalchemy import delete, func, insert, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from credits_service.modules.billing.domain.errors import DuplicateLedgerEntry
-from credits_service.modules.billing.domain.models import Account, LedgerEntry, OperationKind
-from credits_service.modules.billing.infrastructure.tables import AccountRow, LedgerEntryRow
+from credits_service.modules.billing.domain.errors import (
+    AccountLedgerMismatch,
+    DuplicateLedgerEntry,
+)
+from credits_service.modules.billing.domain.models import (
+    Account,
+    LedgerEntry,
+    OperationKind,
+    validate_refund_capacity,
+)
+from credits_service.modules.billing.infrastructure.tables import (
+    AccountRow,
+    LedgerEntryRow,
+    RefundReservationRow,
+)
 from credits_service.shared_kernel.infrastructure.db_errors import constraint_name_of
 
 LEDGER_UNIQUE_CONSTRAINT = "uq_ledger_entries_kind_reference"
@@ -36,23 +48,55 @@ class SqlAlchemyAccountRepository:
         return account
 
     async def save(self, account: Account) -> list[LedgerEntry]:
-        await self._session.execute(
+        opening_balance, drafts = account.changes_for_save()
+        match = (AccountRow.user_id == account.user_id, AccountRow.balance == opening_balance)
+        if not drafts:
+            if await self._session.scalar(select(AccountRow.user_id).where(*match)) is None:
+                raise AccountLedgerMismatch(user_id=account.user_id)
+            return []
+
+        credit_drafts = [draft for draft in drafts if draft.amount > 0]
+        if credit_drafts:
+            # A detached aggregate may be saved in a later transaction. Lock first, then
+            # read reservations under a fresh READ COMMITTED snapshot before writing anything.
+            locked = await self._session.scalar(
+                select(AccountRow.user_id).where(*match).with_for_update()
+            )
+            if locked is None:
+                raise AccountLedgerMismatch(user_id=account.user_id)
+            reserved = await SqlAlchemyLedgerRepository(self._session).reserved_refunds(
+                account.user_id
+            )
+            for draft in credit_drafts:
+                validate_refund_capacity(
+                    balance=draft.balance_after - draft.amount,
+                    amount=draft.amount,
+                    reserved_refunds=reserved,
+                )
+
+        stmt = (
             update(AccountRow)
-            .where(AccountRow.user_id == account.user_id)
+            .where(*match)
             .values(balance=account.balance, updated_at=func.now())
             .execution_options(synchronize_session=False)
+            .returning(AccountRow.user_id)
         )
+        if await self._session.scalar(stmt) is None:
+            raise AccountLedgerMismatch(user_id=account.user_id)
         entries: list[LedgerEntry] = []
-        for draft in account.pull_pending_entries():
+        for draft in drafts:
             # A separate RETURNING associates each generated id with its draft in order.
-            stmt = insert(LedgerEntryRow).values(**draft.model_dump()).returning(LedgerEntryRow.id)
+            insert_entry = (
+                insert(LedgerEntryRow).values(**draft.model_dump()).returning(LedgerEntryRow.id)
+            )
             try:
-                entry_id = (await self._session.execute(stmt)).scalar_one()
+                entry_id = (await self._session.execute(insert_entry)).scalar_one()
             except IntegrityError as exc:
                 if constraint_name_of(exc) == LEDGER_UNIQUE_CONSTRAINT:
                     raise DuplicateLedgerEntry(kind=draft.kind, reference=draft.reference) from exc
                 raise
             entries.append(LedgerEntry(id=entry_id, **draft.model_dump()))
+        account.acknowledge_saved(drafts)
         return entries
 
 
@@ -72,3 +116,29 @@ class SqlAlchemyLedgerRepository:
         ).where(LedgerEntryRow.kind == kind, LedgerEntryRow.reference == reference)
         row = (await self._session.execute(stmt)).mappings().one_or_none()
         return None if row is None else LedgerEntry.model_validate(row)
+
+    async def reserved_refunds(self, user_id: int) -> int:
+        stmt = (
+            select(func.sum(LedgerEntryRow.amount))
+            .select_from(RefundReservationRow)
+            .join(LedgerEntryRow, LedgerEntryRow.id == RefundReservationRow.charge_id)
+            .where(RefundReservationRow.user_id == user_id)
+        )
+        # PostgreSQL sums BIGINT as NUMERIC; negate the exact aggregate in Python.
+        return -int(await self._session.scalar(stmt) or 0)
+
+    async def reserve_refund(self, charge: LedgerEntry) -> None:
+        await self._session.execute(
+            insert(RefundReservationRow).values(charge_id=charge.id, user_id=charge.user_id)
+        )
+
+    async def release_refund(self, charge: LedgerEntry) -> bool:
+        stmt = (
+            delete(RefundReservationRow)
+            .where(
+                RefundReservationRow.charge_id == charge.id,
+                RefundReservationRow.user_id == charge.user_id,
+            )
+            .returning(RefundReservationRow.charge_id)
+        )
+        return await self._session.scalar(stmt) is not None

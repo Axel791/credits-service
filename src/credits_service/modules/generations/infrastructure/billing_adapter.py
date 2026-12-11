@@ -24,9 +24,20 @@ class BillingAdapter:
                     detail=f"Generation {generation_id} already charged"
                 )
 
+            case ChargeStatus.REFERENCE_CONFLICT:
+                raise CreditsInvariantViolation(
+                    detail=f"Generation {generation_id} conflicts with another charge"
+                )
+
     async def refund(self, *, user_id: int, generation_id: UUID) -> None:
         result = await self._billing.refund(user_id=user_id, reference=str(generation_id))
         if result.status is RefundStatus.NOTHING_TO_REFUND:
             raise CreditsInvariantViolation(
-                detail=f"No charge found for generation {generation_id}"
+                detail=f"No refundable charge for generation {generation_id}"
+            )
+
+    async def settle(self, *, user_id: int, generation_id: UUID) -> None:
+        if not await self._billing.settle(user_id=user_id, reference=str(generation_id)):
+            raise CreditsInvariantViolation(
+                detail=f"No reserved charge to settle for generation {generation_id}"
             )

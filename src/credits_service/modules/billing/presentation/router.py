@@ -15,7 +15,7 @@ from credits_service.shared_kernel.domain.types import MAX_BIGINT
 from credits_service.shared_kernel.presentation.headers import IDEMPOTENT_REPLAYED_HEADER
 from credits_service.shared_kernel.presentation.schemas import ProblemOut
 
-ERROR_STATUS: Final[Mapping[str, int]] = {"PAYMENT_ID_CONFLICT": 409}
+ERROR_STATUS: Final[Mapping[str, int]] = {"PAYMENT_ID_CONFLICT": 409, "BALANCE_LIMIT_EXCEEDED": 409}
 
 router = APIRouter(
     tags=["billing"], responses={422: {"model": ProblemOut}, 503: {"model": ProblemOut}}

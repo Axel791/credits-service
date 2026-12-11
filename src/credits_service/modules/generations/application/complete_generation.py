@@ -34,6 +34,8 @@ class CompleteGenerationHandler:
                 return CompleteGenerationResult(generation=generation, replayed=True)
             if outcome is CompletionOutcome.FAILED:
                 await self._credits.refund(user_id=generation.user_id, generation_id=generation.id)
+            else:
+                await self._credits.settle(user_id=generation.user_id, generation_id=generation.id)
             await self._generations.save(generation)
             await self._uow.commit()
             return CompleteGenerationResult(generation=generation, replayed=False)

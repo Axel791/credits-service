@@ -30,10 +30,11 @@ async def test_charge_translates_balance_and_passes_generation_reference(
     assert billing.charges == [(19, 13, str(generation_id))]
 
 
-async def test_already_charged_signals_invariant_violation() -> None:
+@pytest.mark.parametrize("status", [ChargeStatus.ALREADY_CHARGED, ChargeStatus.REFERENCE_CONFLICT])
+async def test_unexpected_existing_charge_signals_invariant_violation(status: ChargeStatus) -> None:
     generation_id = uuid4()
     billing = FakeBillingFacade()
-    billing.charge_result = ChargeResult(status=ChargeStatus.ALREADY_CHARGED, balance=2)
+    billing.charge_result = ChargeResult(status=status, balance=2)
     with pytest.raises(CreditsInvariantViolation, match=str(generation_id)):
         await BillingAdapter(billing).charge(user_id=19, amount=13, generation_id=generation_id)
 
@@ -55,3 +56,14 @@ async def test_absent_charge_prevents_completion() -> None:
     billing.refund_result = RefundResult(status=RefundStatus.NOTHING_TO_REFUND, amount=0)
     with pytest.raises(CreditsInvariantViolation, match=str(generation_id)):
         await BillingAdapter(billing).refund(user_id=19, generation_id=generation_id)
+
+
+async def test_settlement_requires_open_charge_for_generation() -> None:
+    generation_id = uuid4()
+    billing = FakeBillingFacade()
+    adapter = BillingAdapter(billing)
+    await adapter.settle(user_id=19, generation_id=generation_id)
+    assert billing.settlements == [(19, str(generation_id))]
+    billing.settled = False
+    with pytest.raises(CreditsInvariantViolation, match=str(generation_id)):
+        await adapter.settle(user_id=19, generation_id=generation_id)

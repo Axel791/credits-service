@@ -98,3 +98,40 @@ def test_invalid_completion_time_leaves_state_unchanged(ok: bool) -> None:
         generation.complete(ok=ok, now=COMPLETED.replace(tzinfo=None))
     assert generation.status is GenerationStatus.PENDING
     assert generation.completed_at is None
+
+
+@pytest.mark.parametrize("field", ["id", "user_id", "status", "completed_at"])
+def test_hydrated_generation_rejects_direct_state_and_id_changes(field: str) -> None:
+    generation = Generation.model_validate_json(new_generation().model_dump_json())
+    previous = generation.model_dump()
+    lookup = {generation: "original"}
+    updates = {
+        "id": UUID(int=0),
+        "user_id": 2,
+        "status": GenerationStatus.FAILED,
+        "completed_at": COMPLETED,
+    }
+    with pytest.raises(ValidationError):
+        setattr(generation, field, updates[field])
+    assert lookup[generation] == "original"
+    assert generation.model_dump() == previous
+    generation.complete(ok=False, now=COMPLETED)
+    reloaded = Generation.model_validate_json(generation.model_dump_json())
+    assert reloaded.model_dump() == generation.model_dump()
+    assert reloaded.complete(ok=False, now=RETRIED) is CompletionOutcome.ALREADY_APPLIED
+
+
+@pytest.mark.parametrize(
+    ("status", "timestamp"),
+    [
+        (GenerationStatus.PENDING, COMPLETED),
+        (GenerationStatus.DONE, None),
+        (GenerationStatus.FAILED, None),
+    ],
+)
+def test_hydration_rejects_inconsistent_completion(
+    status: GenerationStatus, timestamp: datetime | None
+) -> None:
+    fields = new_generation().model_dump()
+    with pytest.raises(ValidationError):
+        Generation.model_validate({**fields, "status": status, "completed_at": timestamp})
