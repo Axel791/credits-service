@@ -12,7 +12,7 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 
 from credits_service.shared_kernel.domain.errors import DomainError
-from credits_service.shared_kernel.presentation.errors import register_exception_handlers
+from credits_service.shared_kernel.presentation.http.errors import register_exception_handlers
 
 PRIVATE_DETAIL = "private connection or query details"
 

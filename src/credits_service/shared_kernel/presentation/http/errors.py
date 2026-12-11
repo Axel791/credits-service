@@ -11,8 +11,8 @@ from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 from starlette.exceptions import HTTPException
 
 from credits_service.shared_kernel.domain.errors import DomainError
-from credits_service.shared_kernel.infrastructure.db_errors import is_transient
-from credits_service.shared_kernel.presentation.schemas import ValidationIssueOut
+from credits_service.shared_kernel.infrastructure.postgres.db_errors import is_transient
+from credits_service.shared_kernel.presentation.http.schemas import ValidationIssueOut
 
 logger = logging.getLogger(__name__)
 

@@ -1509,6 +1509,21 @@ docs = ["sphinx (>=5.3)", "sphinx-rtd-theme (>=1)", "sphinx-tabs (>=3.5)"]
 testing = ["coverage (>=6.2)", "hypothesis (>=5.7.1)"]
 
 [[package]]
+name = "pytest-github-actions-annotate-failures"
+version = "0.4.3"
+description = "pytest plugin to annotate failed tests with a workflow command for GitHub Actions"
+optional = false
+python-versions = ">=3.10"
+groups = ["dev"]
+files = [
+    {file = "pytest_github_actions_annotate_failures-0.4.3-py3-none-any.whl", hash = "sha256:6a9cb6ba8e437f9933d007334824d561bf9f452b05823cefd456b7f8dc240eeb"},
+    {file = "pytest_github_actions_annotate_failures-0.4.3.tar.gz", hash = "sha256:f928cb11af8272ec3eadd51bba8e6395cc3d7f54cf2652b73127b2394f055854"},
+]
+
+[package.dependencies]
+pytest = ">=7.0.0"
+
+[[package]]
 name = "python-dotenv"
 version = "1.2.4"
 description = "Read key-value pairs from a .env file and set them as environment variables"
@@ -2151,4 +2166,4 @@ files = [
 [metadata]
 lock-version = "2.1"
 python-versions = ">=3.13,<3.14"
-content-hash = "b6fac4c7124c185b04fef89c5bfa8f011196bcc2dd6971b8e77a9c11e75a5fa5"
+content-hash = "dac00250b18d50de782797a6656c4b105d7389ec23a26220a2e3e1e5dd4ee239"

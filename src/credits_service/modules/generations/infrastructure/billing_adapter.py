@@ -35,9 +35,3 @@ class BillingAdapter:
             raise CreditsInvariantViolation(
                 detail=f"No refundable charge for generation {generation_id}"
             )
-
-    async def settle(self, *, user_id: int, generation_id: UUID) -> None:
-        if not await self._billing.settle(user_id=user_id, reference=str(generation_id)):
-            raise CreditsInvariantViolation(
-                detail=f"No reserved charge to settle for generation {generation_id}"
-            )

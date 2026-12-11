@@ -1,23 +1,15 @@
 from credits_service.modules.billing.application.commands import TopUp, TopUpResult
 from credits_service.modules.billing.domain.errors import DuplicateLedgerEntry, PaymentIdConflict
 from credits_service.modules.billing.domain.models import OperationKind
-from credits_service.modules.billing.domain.repositories import AccountRepository, LedgerRepository
+from credits_service.modules.billing.domain.repositories import AccountRepository
 from credits_service.shared_kernel.application.clock import Clock
 from credits_service.shared_kernel.application.uow import UnitOfWork
 
 
 class TopUpHandler:
-    def __init__(
-        self,
-        *,
-        uow: UnitOfWork,
-        accounts: AccountRepository,
-        ledger: LedgerRepository,
-        clock: Clock,
-    ) -> None:
+    def __init__(self, *, uow: UnitOfWork, accounts: AccountRepository, clock: Clock) -> None:
         self._uow = uow
         self._accounts = accounts
-        self._ledger = ledger
         self._clock = clock
 
     async def __call__(self, command: TopUp) -> TopUpResult:
@@ -33,9 +25,9 @@ class TopUpHandler:
     async def _execute(self, command: TopUp) -> TopUpResult:
         async with self._uow:
             account = await self._accounts.get_or_create_for_update(command.user_id)
-            existing = await self._ledger.find(OperationKind.TOPUP, command.payment_id)
+            existing = await self._accounts.find_entry(OperationKind.TOPUP, command.payment_id)
             if existing is not None:
-                if existing.user_id == command.user_id and existing.amount == command.amount:
+                if existing.repeats(user_id=command.user_id, amount=command.amount):
                     return TopUpResult(entry=existing, replayed=True)
                 raise PaymentIdConflict(payment_id=command.payment_id)
 

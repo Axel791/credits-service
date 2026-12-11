@@ -27,6 +27,7 @@ asgi-lifespan = ">=2.1"
 ruff = "*"
 mypy = "*"
 import-linter = ">=2.3"
+pytest-github-actions-annotate-failures = "^0.4.3"
 
 [build-system]
 requires = ["poetry-core>=2.0,<3"]
@@ -130,13 +131,16 @@ source_modules = ["credits_service.shared_kernel"]
 forbidden_modules = ["credits_service.modules", "credits_service.bootstrap", "credits_service.main"]
 
 [[tool.importlinter.contracts]]
-name = "Only module dependency builders import infrastructure from presentation"
+name = "Transports reach infrastructure only through the module factory"
 type = "forbidden"
 source_modules = ["credits_service.modules.*.presentation"]
 forbidden_modules = [
     "credits_service.modules.*.infrastructure",
     "credits_service.shared_kernel.infrastructure",
 ]
-# Routers invoke dependencies that assemble concrete repositories.
+# Each transport (presentation/http today, grpc or consumers later) asks the module factory
+# for ready handlers. Indirect imports through that factory are expected.
 allow_indirect_imports = true
-ignore_imports = ["credits_service.modules.*.presentation.dependencies -> credits_service.**"]
+ignore_imports = [
+    "credits_service.modules.*.presentation.*.router -> credits_service.modules.*.infrastructure.factory",
+]

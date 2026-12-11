@@ -14,7 +14,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
-from credits_service.shared_kernel.infrastructure.orm import Base
+from credits_service.shared_kernel.infrastructure.postgres.orm import Base
 
 
 class AccountRow(Base):
@@ -51,16 +51,3 @@ class LedgerEntryRow(Base):
     balance_after: Mapped[int] = mapped_column(BigInteger)
     reference: Mapped[str] = mapped_column(String(128))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
-
-
-class RefundReservationRow(Base):
-    __tablename__ = "refund_reservations"
-    __table_args__ = (
-        Index("ix_refund_reservations_user_id", "user_id"),
-        {"schema": "billing"},
-    )
-
-    charge_id: Mapped[int] = mapped_column(
-        BigInteger, ForeignKey("billing.ledger_entries.id"), primary_key=True, autoincrement=False
-    )
-    user_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("billing.accounts.user_id"))

@@ -14,7 +14,6 @@ from pydantic import (
 )
 
 from credits_service.modules.billing.domain.errors import (
-    AccountLedgerMismatch,
     BalanceLimitExceeded,
     InsufficientCredits,
     InvalidAmount,
@@ -49,10 +48,12 @@ class _LedgerFields(BaseModel):
 
 
 class LedgerEntryDraft(_LedgerFields, ValueObject):
-    pass
+    """An operation recorded by the account and not yet stored."""
 
 
 class LedgerEntry(_LedgerFields, Entity):
+    """A stored, immutable operation of an account."""
+
     model_config = ConfigDict(frozen=True)
 
     id: Annotated[int, Field(gt=0, le=MAX_BIGINT)]
@@ -61,21 +62,17 @@ class LedgerEntry(_LedgerFields, Entity):
     def identity(self) -> Hashable:
         return self.id
 
-
-def validate_refund_capacity(*, balance: int, amount: int, reserved_refunds: int) -> None:
-    if reserved_refunds < 0:
-        raise ValueError("Reserved refunds cannot be negative")
-    if balance + amount + reserved_refunds > MAX_BIGINT:
-        raise BalanceLimitExceeded(
-            balance=balance, amount=amount, reserved_refunds=reserved_refunds
-        )
+    def repeats(self, *, user_id: int, amount: int) -> bool:
+        """A request with this entry's reference repeats it only if user and amount match too."""
+        return self.user_id == user_id and self.amount == amount
 
 
 class Account(AggregateRoot):
+    """Balance of one user. Every change goes through a method and leaves a ledger entry."""
+
     user_id: Annotated[UserId, Field(frozen=True)]
     balance: Annotated[Credits, Field(frozen=True)]
     _pending: list[LedgerEntryDraft] = PrivateAttr(default_factory=list)
-    _has_unacknowledged_drain: bool = PrivateAttr(default=False)
 
     @property
     def identity(self) -> Hashable:
@@ -100,27 +97,9 @@ class Account(AggregateRoot):
             kind=OperationKind.REFUND, amount=-charge.amount, reference=charge.reference, now=now
         )
 
-    def changes_for_save(self) -> tuple[int, tuple[LedgerEntryDraft, ...]]:
-        """Return the balance the stored account must still have and its ordered changes."""
-        if self._has_unacknowledged_drain:
-            raise AccountLedgerMismatch(user_id=self.user_id)
-        opening_balance = self.balance
-        for entry in reversed(self._pending):
-            if entry.user_id != self.user_id or entry.balance_after != opening_balance:
-                raise AccountLedgerMismatch(user_id=self.user_id)
-            opening_balance -= entry.amount
-        return opening_balance, tuple(self._pending)
-
-    def acknowledge_saved(self, drafts: tuple[LedgerEntryDraft, ...]) -> None:
-        if self._has_unacknowledged_drain or tuple(self._pending[: len(drafts)]) != drafts:
-            raise AccountLedgerMismatch(user_id=self.user_id)
-        del self._pending[: len(drafts)]
-
     def pull_pending_entries(self) -> list[LedgerEntryDraft]:
+        """Hand the recorded operations to the repository, oldest first."""
         entries, self._pending = self._pending, []
-        if entries:
-            # A caller that drained the events cannot later persist this aggregate independently.
-            self._has_unacknowledged_drain = True
         return entries
 
     def _record(
@@ -131,17 +110,19 @@ class Account(AggregateRoot):
         reference: str,
         now: datetime,
     ) -> LedgerEntryDraft:
-        balance_after = self.balance + amount
-        validate_refund_capacity(balance=self.balance, amount=amount, reserved_refunds=0)
+        # One top-up is at most 1 000 000 credits, so the limit takes ~9e12 requests to reach.
+        # The check keeps an impossible overflow a clear business error instead of a DB error.
+        if self.balance + amount > MAX_BIGINT:
+            raise BalanceLimitExceeded(balance=self.balance, amount=amount)
         draft = LedgerEntryDraft(
             user_id=self.user_id,
             kind=kind,
             amount=amount,
-            balance_after=balance_after,
+            balance_after=self.balance + amount,
             reference=reference,
             created_at=now,
         )
-        # The validated draft is the only source of account balance changes.
+        # The validated draft is the only source of balance changes.
         object.__setattr__(self, "balance", draft.balance_after)
         self._pending.append(draft)
         return draft

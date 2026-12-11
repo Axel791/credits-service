@@ -7,15 +7,20 @@ from fastapi import FastAPI
 from credits_service.bootstrap.dependencies import get_session
 from credits_service.bootstrap.logging import configure_logging
 from credits_service.bootstrap.settings import Settings
-from credits_service.modules.billing.presentation.router import ERROR_STATUS as BILLING_ERRORS
-from credits_service.modules.billing.presentation.router import router as billing_router
-from credits_service.modules.generations.presentation.router import (
+from credits_service.modules.billing.presentation.http.router import ERROR_STATUS as BILLING_ERRORS
+from credits_service.modules.billing.presentation.http.router import router as billing_router
+from credits_service.modules.generations.presentation.http.router import (
     ERROR_STATUS as GENERATIONS_ERRORS,
 )
-from credits_service.modules.generations.presentation.router import router as generations_router
-from credits_service.shared_kernel.infrastructure.db import create_engine, create_session_factory
-from credits_service.shared_kernel.presentation.errors import register_exception_handlers
-from credits_service.shared_kernel.presentation.health import build_health_router
+from credits_service.modules.generations.presentation.http.router import (
+    router as generations_router,
+)
+from credits_service.shared_kernel.infrastructure.postgres.db import (
+    create_engine,
+    create_session_factory,
+)
+from credits_service.shared_kernel.presentation.http.errors import register_exception_handlers
+from credits_service.shared_kernel.presentation.http.health import build_health_router
 
 
 class _ProblemDetailsApp(FastAPI):

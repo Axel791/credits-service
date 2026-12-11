@@ -56,14 +56,3 @@ async def test_absent_charge_prevents_completion() -> None:
     billing.refund_result = RefundResult(status=RefundStatus.NOTHING_TO_REFUND, amount=0)
     with pytest.raises(CreditsInvariantViolation, match=str(generation_id)):
         await BillingAdapter(billing).refund(user_id=19, generation_id=generation_id)
-
-
-async def test_settlement_requires_open_charge_for_generation() -> None:
-    generation_id = uuid4()
-    billing = FakeBillingFacade()
-    adapter = BillingAdapter(billing)
-    await adapter.settle(user_id=19, generation_id=generation_id)
-    assert billing.settlements == [(19, str(generation_id))]
-    billing.settled = False
-    with pytest.raises(CreditsInvariantViolation, match=str(generation_id)):
-        await adapter.settle(user_id=19, generation_id=generation_id)

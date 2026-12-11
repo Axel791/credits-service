@@ -4,6 +4,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, Response
 
+from credits_service.bootstrap.dependencies import SessionDep, SettingsDep
 from credits_service.modules.generations.application.commands import (
     CompleteGeneration,
     CreateGeneration,
@@ -14,23 +15,34 @@ from credits_service.modules.generations.application.complete_generation import 
 from credits_service.modules.generations.application.create_generation import (
     CreateGenerationHandler,
 )
-from credits_service.modules.generations.presentation.dependencies import (
-    get_complete_generation_handler,
-    get_create_generation_handler,
+from credits_service.modules.generations.infrastructure.factory import (
+    build_complete_generation_handler,
+    build_create_generation_handler,
 )
-from credits_service.modules.generations.presentation.schemas import (
+from credits_service.modules.generations.presentation.http.schemas import (
     CompleteIn,
     CreateGenerationIn,
     GenerationOut,
 )
-from credits_service.shared_kernel.presentation.headers import IDEMPOTENT_REPLAYED_HEADER
-from credits_service.shared_kernel.presentation.schemas import ProblemOut
+from credits_service.shared_kernel.presentation.http.headers import IDEMPOTENT_REPLAYED_HEADER
+from credits_service.shared_kernel.presentation.http.schemas import ProblemOut
 
 ERROR_STATUS: Final[Mapping[str, int]] = {
     "INSUFFICIENT_CREDITS": 402,
     "GENERATION_NOT_FOUND": 404,
     "GENERATION_ALREADY_COMPLETED": 409,
 }
+
+
+def get_create_generation_handler(
+    session: SessionDep, settings: SettingsDep
+) -> CreateGenerationHandler:
+    return build_create_generation_handler(session, cost=settings.generation_cost)
+
+
+def get_complete_generation_handler(session: SessionDep) -> CompleteGenerationHandler:
+    return build_complete_generation_handler(session)
+
 
 router = APIRouter(
     prefix="/generations",

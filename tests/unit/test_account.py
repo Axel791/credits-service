@@ -14,7 +14,6 @@ from credits_service.modules.billing.domain.models import (
     LedgerEntry,
     LedgerEntryDraft,
     OperationKind,
-    validate_refund_capacity,
 )
 from credits_service.shared_kernel.domain.types import MAX_BIGINT
 
@@ -196,6 +195,16 @@ def test_account_fields_can_only_change_through_operations(field: str, replaceme
     assert not account.pull_pending_entries()
 
 
+@pytest.mark.parametrize(
+    ("user_id", "amount", "repeats"), [(1, -1, True), (2, -1, False), (1, -2, False)]
+)
+def test_entry_is_repeated_only_with_the_same_user_and_amount(
+    user_id: int, amount: int, repeats: bool
+) -> None:
+    charge = saved_entry(user_id=1, kind=OperationKind.CHARGE, amount=-1)
+    assert charge.repeats(user_id=user_id, amount=amount) is repeats
+
+
 def test_stored_ledger_entry_is_immutable_and_uses_identity() -> None:
     charge = saved_entry(user_id=1, kind=OperationKind.CHARGE, amount=-1)
     attributes = charge.model_dump()
@@ -208,20 +217,3 @@ def test_stored_ledger_entry_is_immutable_and_uses_identity() -> None:
             setattr(charge, field, replacement)
     assert lookup[charge] == "original"
     assert charge.model_dump() == attributes
-
-
-def test_capacity_check_preserves_room_for_all_pending_refunds() -> None:
-    pending_refunds = 20
-    validate_refund_capacity(balance=MAX_BIGINT - 26, amount=6, reserved_refunds=pending_refunds)
-    with pytest.raises(BalanceLimitExceeded) as caught:
-        validate_refund_capacity(
-            balance=MAX_BIGINT - 26, amount=7, reserved_refunds=pending_refunds
-        )
-    assert caught.value.reserved_refunds == pending_refunds
-    assert caught.value.balance == MAX_BIGINT - 26
-    assert caught.value.amount == 7
-
-
-def test_capacity_check_rejects_negative_refund_reserve() -> None:
-    with pytest.raises(ValueError, match="negative"):
-        validate_refund_capacity(balance=3, amount=5, reserved_refunds=-1)

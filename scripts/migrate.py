@@ -40,9 +40,6 @@ BEGIN
         'generations.generations TO %I',
         login_name
     );
-    EXECUTE format(
-        'GRANT SELECT, INSERT, DELETE ON billing.refund_reservations TO %I', login_name
-    );
     EXECUTE format('GRANT UPDATE (balance, updated_at) ON billing.accounts TO %I', login_name);
     EXECUTE format(
         'GRANT UPDATE (status, completed_at) ON generations.generations TO %I', login_name

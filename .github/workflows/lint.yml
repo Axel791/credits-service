@@ -1,0 +1,61 @@
+name: Lint
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  PYTHON_VERSION: "3.13"
+  POETRY_VERSION: "2.4.1"
+
+jobs:
+  lint:
+    name: lint
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Poetry
+        run: pipx install "poetry==${POETRY_VERSION}"
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: poetry
+
+      - name: Install dependencies
+        id: install
+        run: |
+          poetry check --lock
+          poetry install --no-interaction
+
+      # Every check below runs even if a previous one failed, so a PR shows all problems at once.
+      - name: Ruff lint
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: poetry run ruff check --output-format=github .
+
+      - name: Ruff format
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: poetry run ruff format --diff .
+
+      - name: Mypy
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: |
+          echo "::add-matcher::.github/matchers/mypy.json"
+          poetry run mypy
+
+      - name: Import contracts
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: poetry run lint-imports

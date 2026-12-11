@@ -80,7 +80,6 @@ async def test_complete_saves_once_and_refunds_only_failures(
     assert replay.replayed
     assert replay.generation.model_dump() == first.generation.model_dump()
     assert scenario.credits.refunds == ([] if ok else [(17, created.id)])
-    assert scenario.credits.settlements == ([(17, created.id)] if ok else [])
     assert scenario.generations.saves == 1
     assert (scenario.uow.commits, scenario.uow.rollbacks) == (2, 1)
 

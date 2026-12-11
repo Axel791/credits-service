@@ -51,7 +51,7 @@ def legacy_runtime_url(owner_url: str, owner: str) -> str:
 def main(mode: str, env_file: str, arguments: list[str]) -> int:
     if mode not in {"local", "prod"}:
         raise ValueError("Choose local or prod.")
-    prefix = ["docker-compose", "-p", f"credits-service-{mode}", "--env-file", env_file]
+    prefix = ["docker", "compose", "-p", f"credits-service-{mode}", "--env-file", env_file]
     # Let Compose interpret quoting, interpolation and source precedence in the selected env file.
     result = subprocess.run(  # noqa: S603 -- fixed Compose command, no shell.
         [*prefix, "-f", "-", "config", "--format", "json"],

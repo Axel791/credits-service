@@ -3,19 +3,29 @@ from typing import Annotated, Final
 
 from fastapi import APIRouter, Depends, Query, Response
 
+from credits_service.bootstrap.dependencies import SessionDep
 from credits_service.modules.billing.application.commands import TopUp
 from credits_service.modules.billing.application.queries import GetBalance, GetBalanceHandler
 from credits_service.modules.billing.application.top_up import TopUpHandler
-from credits_service.modules.billing.presentation.dependencies import (
-    get_balance_handler,
-    get_top_up_handler,
+from credits_service.modules.billing.infrastructure.factory import (
+    build_balance_handler,
+    build_top_up_handler,
 )
-from credits_service.modules.billing.presentation.schemas import BalanceOut, TopUpIn, TopUpOut
+from credits_service.modules.billing.presentation.http.schemas import BalanceOut, TopUpIn, TopUpOut
 from credits_service.shared_kernel.domain.types import MAX_BIGINT
-from credits_service.shared_kernel.presentation.headers import IDEMPOTENT_REPLAYED_HEADER
-from credits_service.shared_kernel.presentation.schemas import ProblemOut
+from credits_service.shared_kernel.presentation.http.headers import IDEMPOTENT_REPLAYED_HEADER
+from credits_service.shared_kernel.presentation.http.schemas import ProblemOut
 
 ERROR_STATUS: Final[Mapping[str, int]] = {"PAYMENT_ID_CONFLICT": 409, "BALANCE_LIMIT_EXCEEDED": 409}
+
+
+def get_top_up_handler(session: SessionDep) -> TopUpHandler:
+    return build_top_up_handler(session)
+
+
+def get_balance_handler(session: SessionDep) -> GetBalanceHandler:
+    return build_balance_handler(session)
+
 
 router = APIRouter(
     tags=["billing"], responses={422: {"model": ProblemOut}, 503: {"model": ProblemOut}}

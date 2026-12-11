@@ -18,7 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from credits_service.bootstrap.settings import Settings
 from credits_service.main import create_app
-from credits_service.shared_kernel.infrastructure.db import create_engine
+from credits_service.shared_kernel.infrastructure.postgres.db import create_engine
 
 ROOT = Path(__file__).resolve().parents[1]
 TEST_DATABASE_URL_FILE = Path("/run/secrets/TEST_DATABASE_URL")
@@ -136,7 +136,7 @@ async def db_engine(migrated_database: None) -> AsyncIterator[AsyncEngine]:
 
 
 _TRUNCATE = text(
-    "TRUNCATE billing.refund_reservations, billing.ledger_entries, billing.accounts, "
+    "TRUNCATE billing.ledger_entries, billing.accounts, "
     "generations.generations "
     "RESTART IDENTITY CASCADE"
 )
@@ -176,19 +176,6 @@ _ORPHAN_GENERATION_OPERATION = text("""
     )
 """)
 
-_RESERVATION_MISMATCH = text("""
-    WITH expected AS (
-        SELECT charge.id AS charge_id, g.user_id
-        FROM generations.generations g
-        JOIN billing.ledger_entries charge
-          ON charge.kind = 'charge' AND charge.reference = g.id::text
-        WHERE g.status = 'pending'
-    )
-    SELECT charge_id, expected.user_id AS expected_owner, actual.user_id AS actual_owner
-    FROM expected FULL JOIN billing.refund_reservations actual USING (charge_id)
-    WHERE expected.user_id IS DISTINCT FROM actual.user_id
-""")
-
 
 @pytest.fixture
 def require_generation_references() -> bool:
@@ -205,8 +192,6 @@ async def assert_database_invariants(
     if require_generation_references:
         orphans = (await connection.execute(_ORPHAN_GENERATION_OPERATION)).all()
         assert not orphans, f"Ledger operation without generation: {orphans}"
-        reservations = (await connection.execute(_RESERVATION_MISMATCH)).all()
-        assert not reservations, f"Pending generation reservation mismatch: {reservations}"
 
 
 async def isolated_database(

@@ -5,7 +5,7 @@ from uuid import UUID
 from pydantic import BaseModel, StringConstraints
 
 from credits_service.modules.generations.domain.models import Generation
-from credits_service.shared_kernel.presentation.schemas import ApiUserId, StrictBody
+from credits_service.shared_kernel.presentation.http.schemas import ApiUserId, StrictBody
 
 ApiPrompt = Annotated[str, StringConstraints(max_length=4000, pattern=r"^[^\x00]*$")]
 

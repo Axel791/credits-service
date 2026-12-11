@@ -4,7 +4,7 @@ from uuid import UUID
 from sqlalchemy import BigInteger, CheckConstraint, DateTime, Index, String, Text, Uuid
 from sqlalchemy.orm import Mapped, mapped_column
 
-from credits_service.shared_kernel.infrastructure.orm import Base
+from credits_service.shared_kernel.infrastructure.postgres.orm import Base
 
 
 class GenerationRow(Base):

@@ -4,7 +4,7 @@ from sqlalchemy import insert, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from credits_service.modules.generations.domain.models import Generation
-from credits_service.modules.generations.infrastructure.tables import GenerationRow
+from credits_service.modules.generations.infrastructure.postgres.tables import GenerationRow
 
 
 class SqlAlchemyGenerationRepository:

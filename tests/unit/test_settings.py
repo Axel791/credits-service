@@ -8,7 +8,7 @@ from sqlalchemy import URL
 
 from credits_service.bootstrap.settings import Settings
 from credits_service.shared_kernel.domain.types import MAX_BIGINT
-from credits_service.shared_kernel.infrastructure.db import create_engine
+from credits_service.shared_kernel.infrastructure.postgres.db import create_engine
 
 
 def _sample_url(marker: str, *, driver: str = "postgresql+asyncpg") -> str:

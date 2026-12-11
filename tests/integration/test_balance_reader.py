@@ -4,8 +4,12 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, create_async_engine
 
 from credits_service.modules.billing.application.queries import GetBalance
-from credits_service.modules.billing.infrastructure.balance_reader import SqlAlchemyBalanceReader
-from credits_service.modules.billing.infrastructure.repositories import SqlAlchemyAccountRepository
+from credits_service.modules.billing.infrastructure.postgres.balance_reader import (
+    SqlAlchemyBalanceReader,
+)
+from credits_service.modules.billing.infrastructure.postgres.repositories import (
+    SqlAlchemyAccountRepository,
+)
 
 
 async def test_balance_uses_a_read_only_snapshot(db_engine: AsyncEngine) -> None:

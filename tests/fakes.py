@@ -9,17 +9,8 @@ from credits_service.modules.billing.contracts import (
     RefundResult,
     RefundStatus,
 )
-from credits_service.modules.billing.domain.errors import (
-    AccountLedgerMismatch,
-    DuplicateLedgerEntry,
-)
-from credits_service.modules.billing.domain.models import (
-    Account,
-    LedgerEntry,
-    LedgerEntryDraft,
-    OperationKind,
-    validate_refund_capacity,
-)
+from credits_service.modules.billing.domain.errors import DuplicateLedgerEntry
+from credits_service.modules.billing.domain.models import Account, LedgerEntry, OperationKind
 from credits_service.modules.generations.application.ports import ChargeOutcome
 from credits_service.modules.generations.domain.models import Generation
 
@@ -59,50 +50,14 @@ class FakeUnitOfWork:
         self.rollbacks += 1
 
 
-class InMemoryLedgerRepository:
+class InMemoryAccountRepository:
+    """Implements the AccountRepository port in memory, as a REST or gRPC adapter could."""
+
     def __init__(self) -> None:
+        self.balances: dict[int, int] = {}
         self.entries: dict[tuple[OperationKind, str], LedgerEntry] = {}
-        self._reservations: dict[int, LedgerEntry] = {}
         # Hide committed winners during selected lookups to simulate a concurrent insert.
         self.missed_lookups = 0
-
-    async def find(self, kind: OperationKind, reference: str) -> LedgerEntry | None:
-        if self.missed_lookups > 0:
-            self.missed_lookups -= 1
-            return None
-        return self.entries.get((kind, reference))
-
-    async def reserved_refunds(self, user_id: int) -> int:
-        return sum(
-            -charge.amount for charge in self._reservations.values() if charge.user_id == user_id
-        )
-
-    async def reserve_refund(self, charge: LedgerEntry) -> None:
-        assert charge.id not in self._reservations
-        self._reservations[charge.id] = charge
-
-    async def release_refund(self, charge: LedgerEntry) -> bool:
-        if (
-            charge.id not in self._reservations
-            or self._reservations[charge.id].user_id != charge.user_id
-        ):
-            return False
-        del self._reservations[charge.id]
-        return True
-
-    def append(self, draft: LedgerEntryDraft) -> LedgerEntry:
-        key = draft.kind, draft.reference
-        if key in self.entries:
-            raise DuplicateLedgerEntry(kind=draft.kind, reference=draft.reference)
-        entry = LedgerEntry(id=len(self.entries) + 1, **draft.model_dump())
-        self.entries[key] = entry
-        return entry
-
-
-class InMemoryAccountRepository:
-    def __init__(self, ledger: InMemoryLedgerRepository) -> None:
-        self.ledger = ledger
-        self.balances: dict[int, int] = {}
 
     async def get_for_update(self, user_id: int) -> Account | None:
         if user_id not in self.balances:
@@ -112,24 +67,26 @@ class InMemoryAccountRepository:
     async def get_or_create_for_update(self, user_id: int) -> Account:
         return Account(user_id=user_id, balance=self.balances.get(user_id, 0))
 
+    async def find_entry(self, kind: OperationKind, reference: str) -> LedgerEntry | None:
+        if self.missed_lookups > 0:
+            self.missed_lookups -= 1
+            return None
+        return self.entries.get((kind, reference))
+
     async def save(self, account: Account) -> list[LedgerEntry]:
-        opening_balance, drafts = account.changes_for_save()
-        if opening_balance != self.balances.get(account.user_id, 0):
-            raise AccountLedgerMismatch(user_id=account.user_id)
-        if not drafts:
-            return []
-        reserved = await self.ledger.reserved_refunds(account.user_id)
+        drafts = account.pull_pending_entries()
+        # Like the database: one duplicate rejects the whole save.
+        duplicate = next((d for d in drafts if (d.kind, d.reference) in self.entries), None)
+        if duplicate is not None:
+            raise DuplicateLedgerEntry(kind=duplicate.kind, reference=duplicate.reference)
+        saved = []
         for draft in drafts:
-            if draft.amount > 0:
-                validate_refund_capacity(
-                    balance=draft.balance_after - draft.amount,
-                    amount=draft.amount,
-                    reserved_refunds=reserved,
-                )
-        entries = [self.ledger.append(draft) for draft in drafts]
-        account.acknowledge_saved(drafts)
-        self.balances[account.user_id] = account.balance
-        return entries
+            entry = LedgerEntry(id=len(self.entries) + 1, **draft.model_dump())
+            self.entries[draft.kind, draft.reference] = entry
+            saved.append(entry)
+        if drafts:
+            self.balances[account.user_id] = account.balance
+        return saved
 
 
 class InMemoryGenerationRepository:
@@ -154,7 +111,6 @@ class FakeCreditsPort:
         self.balance = balance
         self.charges: list[tuple[int, int, UUID]] = []
         self.refunds: list[tuple[int, UUID]] = []
-        self.settlements: list[tuple[int, UUID]] = []
 
     async def charge(self, *, user_id: int, amount: int, generation_id: UUID) -> ChargeOutcome:
         self.charges.append((user_id, amount, generation_id))
@@ -166,9 +122,6 @@ class FakeCreditsPort:
     async def refund(self, *, user_id: int, generation_id: UUID) -> None:
         self.refunds.append((user_id, generation_id))
 
-    async def settle(self, *, user_id: int, generation_id: UUID) -> None:
-        self.settlements.append((user_id, generation_id))
-
 
 class FakeBillingFacade:
     def __init__(self) -> None:
@@ -176,8 +129,6 @@ class FakeBillingFacade:
         self.refund_result = RefundResult(status=RefundStatus.REFUNDED, amount=0)
         self.charges: list[tuple[int, int, str]] = []
         self.refunds: list[tuple[int, str]] = []
-        self.settlements: list[tuple[int, str]] = []
-        self.settled = True
 
     async def charge(self, *, user_id: int, amount: int, reference: str) -> ChargeResult:
         self.charges.append((user_id, amount, reference))
@@ -186,7 +137,3 @@ class FakeBillingFacade:
     async def refund(self, *, user_id: int, reference: str) -> RefundResult:
         self.refunds.append((user_id, reference))
         return self.refund_result
-
-    async def settle(self, *, user_id: int, reference: str) -> bool:
-        self.settlements.append((user_id, reference))
-        return self.settled

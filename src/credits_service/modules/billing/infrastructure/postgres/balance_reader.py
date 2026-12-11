@@ -7,7 +7,10 @@ from credits_service.modules.billing.application.queries import (
     OperationView,
 )
 from credits_service.modules.billing.domain.models import OperationKind
-from credits_service.modules.billing.infrastructure.tables import AccountRow, LedgerEntryRow
+from credits_service.modules.billing.infrastructure.postgres.tables import (
+    AccountRow,
+    LedgerEntryRow,
+)
 
 
 class SqlAlchemyBalanceReader:

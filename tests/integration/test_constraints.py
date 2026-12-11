@@ -6,7 +6,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from credits_service.shared_kernel.infrastructure.db_errors import constraint_name_of
+from credits_service.shared_kernel.infrastructure.postgres.db_errors import constraint_name_of
 
 
 @pytest.mark.parametrize(

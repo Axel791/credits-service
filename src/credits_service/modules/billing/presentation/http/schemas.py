@@ -5,7 +5,7 @@ from pydantic import BaseModel, Field, StringConstraints
 
 from credits_service.modules.billing.application.queries import BalanceView, OperationView
 from credits_service.modules.billing.domain.models import LedgerEntry
-from credits_service.shared_kernel.presentation.schemas import ApiUserId, StrictBody
+from credits_service.shared_kernel.presentation.http.schemas import ApiUserId, StrictBody
 
 CreditAmount = Annotated[int, Field(gt=0, le=1_000_000)]
 PaymentId = Annotated[

@@ -7,8 +7,8 @@ from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from credits_service.shared_kernel.presentation.errors import problem_response
-from credits_service.shared_kernel.presentation.schemas import ProblemOut
+from credits_service.shared_kernel.presentation.http.errors import problem_response
+from credits_service.shared_kernel.presentation.http.schemas import ProblemOut
 
 
 def build_health_router(
